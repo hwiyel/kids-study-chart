@@ -1,0 +1,12 @@
+services:
+  kids-study-chart:
+    build: .
+    container_name: kids-study-chart
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/data
+    environment:
+      - TZ=Asia/Seoul
+      - DB_PATH=/data/study_chart.db
+    restart: unless-stopped

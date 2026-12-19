@@ -1,0 +1,10 @@
+data
+*.db
+*.db-wal
+*.db-shm
+.git
+__pycache__
+*.pyc
+.env
+.venv
+README.md

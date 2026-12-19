@@ -1,0 +1,177 @@
+# 아이 학습 체크 · 보상 차트 (Kids Study Chart)
+
+우리 집 아이들의 학습 습관을 체크하고 별(⭐) 포인트·보상으로 이어 주는 **가족용 학습 키오스크 웹앱**입니다.
+외부 의존성이 없는 단일 HTML 프론트엔드와 **Docker + SQLite** 동기화 백엔드로 구성되어 있어, 개인 서버(NAS·홈서버·VPS)에 바로 띄워 태블릿·휴대폰·PC에서 함께 쓸 수 있습니다.
+
+- 개인정보 없음 · 외부 CDN/폰트/추적 없음 · 모든 파일이 이 저장소 안에 들어 있습니다.
+- 처음 열면 범용 예시(첫째·둘째, 책읽기·숙제·수학)로 시작하고, **관리 탭**에서 이름·과목을 우리 집에 맞게 바꿀 수 있습니다.
+- 기본 부모 PIN은 **`0000`** 입니다. 관리 탭에서 바로 바꿔 주세요.
+
+---
+
+## 기능
+
+- **5가지 세계관 테마** — 🚀 우주 · 🦕 공룡 · ⚽ 축구 · 🦄 판타지 · 🏎️ 레이싱. 아이마다 자기 세계를 고르면 아이 화면의 배경·색·배지·축하 문구·효과음이 테마를 따라 바뀝니다. (차분하게 톤다운된 색감, 라이트/다크 모드 대응)
+- **오늘의 할 일 체크** — 반복형(매일/평일/요일별)과 진도형(쪽·문제·단원·강 등 단위) 항목. 부모 화면과 아이 키오스크 화면을 각각 제공합니다.
+- **주간 목표 · 달력** — 진도형 항목의 주간 목표(시작 지점 → 도달 지점), 오늘 목표 자동 계산, 지난 날짜 소급 기록, 달력으로 한 달 기록 조회.
+- **별 포인트 · 레벨 · 연속 달성** — 항목마다 별 포인트(기본 10⭐), 9단계 레벨, 🔥 연속 달성 일수.
+- **보상 상점** — 아이가 모은 별로 보상을 요청하면 부모가 승인/거절. 승인하면 별이 차감됩니다.
+- **가족 공동 목표** — 가족이 함께 모은 별로 채우는 팀 목표.
+- **부모 PIN 관리** — 아이 화면에서 부모 화면으로 돌아올 때 PIN 확인. 기본 PIN은 `0000`.
+- **관리 탭** — 아이 추가·수정·삭제, 항목 추가·수정·삭제, 보상 상점 편집, 아이별 테마, 가족 목표, PIN 변경, JSON/CSV 내보내기.
+- **기기 간 자동 동기화** — Docker 서버에서는 모든 변경이 SQLite에 바로 저장되고 다른 기기와 자동으로 맞춰집니다. 정적 파일로만 열면 이 브라우저(localStorage)에만 저장됩니다.
+
+---
+
+## 빠른 시작 (Docker)
+
+```bash
+git clone https://github.com/hwiyel/kids-study-chart.git
+cd kids-study-chart
+docker compose up -d
+```
+
+브라우저에서 `http://<서버 IP>:8090` 을 엽니다.
+
+| 항목 | 값 |
+| --- | --- |
+| 접속 주소 | `http://<서버 IP>:8090` |
+| 기본 부모 PIN | `0000` (관리 탭 → 부모 PIN, 또는 우측 상단 ⚙) |
+| 데이터 파일 | `./data/study_chart.db` (컨테이너 안 `/data/study_chart.db`) |
+| 타임존 | `TZ=Asia/Seoul` |
+
+처음 열면 범용 예시 데이터가 채워집니다. **관리 탭**에서
+
+1. 아이 관리 → 이름·메모·색을 우리 아이로 수정하거나 아이를 추가/삭제
+2. 각 아이 카드에서 과목 항목을 추가·수정·끄기·삭제
+3. 부모 PIN을 `0000`에서 다른 숫자로 변경
+
+하면 바로 우리 집 학습 체크판이 됩니다.
+
+### Docker 없이 실행
+
+```bash
+pip install -r requirements.txt
+DB_PATH=./data/study_chart.db gunicorn -w 2 -b 0.0.0.0:8090 server:app
+```
+
+### 정적 파일로만 쓰기
+
+`public/index.html` 을 그대로 열거나 아무 정적 호스팅에 올려도 됩니다. 서버 API가 없으면 자동으로 이 브라우저(localStorage) 저장 모드로 동작합니다.
+
+---
+
+## HTTP API
+
+| 메서드 | 경로 | 설명 |
+| --- | --- | --- |
+| `GET` | `/` | 앱 페이지(`public/index.html`) |
+| `GET` | `/api/health` | 상태 확인 → `{"ok": true}` |
+| `GET` | `/api/state` | 전체 상태 → `{"ok": true, "state": {키: 값, ...}}` |
+| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N}` |
+
+```bash
+curl http://localhost:8090/api/health
+# {"ok":true}
+
+curl http://localhost:8090/api/state
+# {"ok":true,"state":{"sc_children":[...],"sc_items":[...], ...}}
+
+curl -X PUT http://localhost:8090/api/state \
+  -H 'Content-Type: application/json' \
+  -d '{"sc_children":[{"id":"c_first","name":"첫째","note":"초등","color":"#3B6FD8","sort_order":0}]}'
+# {"ok":true,"updated":1}
+```
+
+- SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`
+- DB 경로는 환경변수 `DB_PATH` 로 바꿀 수 있습니다. (기본값 `/data/study_chart.db`)
+- 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. (가족 단위 사용을 전제로 한 마지막 쓰기 우선 방식입니다.)
+
+---
+
+## 백업
+
+모든 기록은 `./data/study_chart.db` 파일 하나에 들어 있습니다. 주기적으로 복사해 두세요.
+
+```bash
+sqlite3 data/study_chart.db ".backup 'backup-$(date +%F).db'"
+```
+
+---
+
+## 리버스 프록시 · HTTPS · 외부 접근 팁
+
+부모 PIN은 아이가 부모 화면으로 못 들어가게 막는 **자녀 보호용 잠금**이지, 인터넷에 열어 둘 인증 수단이 아닙니다. 외부에 공개할 때는 반드시 HTTPS와 접근 제어를 함께 두세요.
+
+### Caddy (자동 HTTPS)
+
+```caddyfile
+study.example.com {
+    reverse_proxy localhost:8090
+}
+```
+
+### Nginx
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name study.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/study.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/study.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+### 외부에 노출하지 않고 쓰기
+
+- **Tailscale / WireGuard** 같은 VPN·메시 망으로 가족 기기만 접속하게 하면 공인 포트를 열 필요가 없습니다.
+- 공유기 포트 포워딩을 쓸 때는 HTTPS(TLS)와 함께 Nginx/Caddy의 Basic Auth 등 추가 인증을 권장합니다.
+
+---
+
+## 태블릿 홈 화면에 추가 (키오스크처럼 쓰기)
+
+- **iPad / iPhone (Safari)** — 공유(↑) → **홈 화면에 추가**
+- **Android (Chrome)** — 우측 상단 ⋮ → **홈 화면에 추가**
+
+홈 화면 아이콘으로 열면 주소창 없는 전체 화면으로 떠서 아이가 쓰기 편합니다. 태블릿의 화면 고정(키오스크 모드)·자동 잠금 해제 설정을 함께 써 두면 더 편리합니다.
+
+---
+
+## 프로젝트 구조
+
+```text
+.
+├── public/
+│   └── index.html        # 프론트엔드 (단일 파일, 외부 의존성 없음)
+├── server.py             # Flask + SQLite 동기화 API
+├── requirements.txt      # flask>=3.0, gunicorn>=21.0
+├── Dockerfile            # python:3.12-slim, 포트 8090
+├── docker-compose.yml    # 8090:8090, ./data:/data, TZ=Asia/Seoul
+├── .gitignore
+├── .dockerignore
+└── README.md
+```
+
+## 데이터 저장 키 (localStorage / SQLite kv)
+
+| 키 | 내용 |
+| --- | --- |
+| `sc_seeded` | 최초 시드 완료 표시 |
+| `sc_children` | 아이 목록(이름·메모·색) |
+| `sc_items` | 학습 항목(반복형·진도형, 요일·단위·별 포인트) |
+| `sc_goals` | 주간 목표 |
+| `sc_rec_YYYY-MM-DD` | 날짜별 기록 |
+| `sc_settings` | 주간 시작 요일·부모 PIN |
+| `sc_themes` | 아이별 세계관 테마 |
+| `sc_rewards` · `sc_reward_reqs` | 보상 상점·요청 |
+| `sc_family_goal` | 가족 공동 목표 |
+| `sc_kid_sound` | 아이 화면 효과음 설정 |
