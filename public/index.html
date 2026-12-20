@@ -614,7 +614,14 @@
   .kbar-mascot{position:absolute;top:50%;transform:translate(-50%,-58%);font-size:26px;line-height:1;transition:left 320ms cubic-bezier(.2,.9,.3,1.2);pointer-events:none}
   .dash-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   @media (max-width:340px){ .dash-duo{grid-template-columns:minmax(0,1fr)} }
-  .dash-duo > .dash-card{padding:12px 14px 13px}
+  .dash-duo > .dash-card{padding:12px 14px 13px;display:flex;flex-direction:column}
+  .dash-duo .dash-big{font-size:28px;margin-top:2px}
+  .dash-duo .dash-of{font-size:13px;margin-left:4px}
+  .dash-duo .dash-chips{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start;margin-left:0;margin-top:8px;gap:4px}
+  .dash-duo .dash-chip{font-size:11px;padding:3px 8px}
+  .dash-duo .kbar-meter{margin-top:auto;padding-top:0;height:16px}
+  .dash-duo .kbar-mascot{font-size:22px}
+  .dash-duo .dash-sub{margin-top:auto;padding-top:7px}
   .dash-title{font-size:19px;line-height:1.2;margin:3px 0 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--k-head)}
   .lv-chip{font-family:Pretendard,system-ui,sans-serif;font-size:12px;font-weight:800;background:var(--k-accent);color:var(--k-accent-ink);border-radius:999px;padding:2px 9px;line-height:1.5;white-space:nowrap}
   .kbar-sub{height:10px;margin-top:8px}
@@ -1111,7 +1118,7 @@ var StudyCheckCore = (function () {
     return out;
   }
   function initialSettings() {
-    return { week_start_day: 1, parent_pin: '0000', reward_shop_enabled: false };
+    return { week_start_day: 1, parent_pin: '0000', reward_shop_enabled: false, family_goal_enabled: false };
   }
 
   /* ---------- storage ---------- */
@@ -1154,6 +1161,7 @@ var StudyCheckCore = (function () {
       if (typeof settings.week_start_day !== 'number') settings.week_start_day = 1;
       if (typeof settings.parent_pin !== 'string') settings.parent_pin = '';
       if (typeof settings.reward_shop_enabled !== 'boolean') settings.reward_shop_enabled = false;
+      if (typeof settings.family_goal_enabled !== 'boolean') settings.family_goal_enabled = false;
       var children = getJSON(K.children, initialChildren());
       if (!Array.isArray(children)) children = initialChildren();
       var items = getJSON(K.items, initialItems());
@@ -1703,6 +1711,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   }
   function isPinSet() { return /^\d{4}$/.test(db.settings.parent_pin || ''); }
   function isRewardShopOn() { return db.settings.reward_shop_enabled === true; }
+  function isFamilyGoalOn() { return db.settings.family_goal_enabled === true; }
 
   function persistDate(date) {
     var list = db.records.filter(function (r) { return r.date === date; });
@@ -3015,11 +3024,29 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
   function renderManageFamilyGoal() {
     var f = familyGoal();
+    var fgOn = isFamilyGoalOn();
     var total = R.familyEarned(db.records, db.items);
     var pct = Math.max(0, Math.min(100, Math.round(total / f.target * 100)));
     var card = h('section', { class: 'card', attrs: { 'data-testid': 'manage-family-goal' } });
-    card.appendChild(h('div', { class: 'card-title', text: '가족 공동 목표' }));
-    card.appendChild(h('div', { class: 'card-sub', text: '가족이 함께 모은 별의 합으로 채우는 팀 목표예요. 아이들을 비교하지 않고 함께 채워요.' }));
+    card.appendChild(h('div', { class: 'card-title-row' },
+      h('div', { class: 'card-title', text: '가족 공동 목표' }),
+      h('button', {
+        class: 'switch-wrap',
+        attrs: { type: 'button', role: 'switch', 'aria-checked': fgOn ? 'true' : 'false', 'aria-label': '아이 화면에 가족 공동 목표 표시 ' + (fgOn ? '끄기' : '켜기'), 'data-testid': 'family-goal-toggle' },
+        on: { click: function () {
+          db.settings.family_goal_enabled = !fgOn;
+          store.saveSettings(db.settings);
+          toast(db.settings.family_goal_enabled ? '아이 화면에 가족 목표를 켰어요' : '아이 화면에서 가족 목표를 껐어요');
+          render();
+        } }
+      },
+        h('span', { text: fgOn ? '아이 화면 ON' : '아이 화면 OFF' }),
+        h('span', { class: 'switch' + (fgOn ? ' on' : '') }, h('i'))
+      )
+    ));
+    card.appendChild(h('div', { class: 'card-sub', text: fgOn
+      ? '가족이 함께 모은 별의 합으로 채우는 팀 목표예요. 아이들을 비교하지 않고 함께 채워요.'
+      : '지금은 꺼져 있어 아이 화면에 가족 목표가 보이지 않아요. 원할 때 위 스위치로 켤 수 있어요.' }));
     card.appendChild(h('div', { class: 'fg-preview t-space', attrs: { 'data-testid': 'family-preview' } },
       h('span', { class: 'fg-emoji', attrs: { 'aria-hidden': 'true' }, text: f.emoji }),
       h('div', { class: 'fg-info' },
@@ -3495,36 +3522,33 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var pctDone = total ? Math.round(doneCount / total * 100) : 0;
 
     var dash = h('section', { class: 'kid-dash', attrs: { 'aria-label': '오늘의 현황', 'data-testid': 'kid-dash' } });
-    dash.appendChild(h('div', { class: 'dash-card dash-progress' },
-      h('div', { class: 'dash-row' },
-        h('div', { class: 'dash-main' },
-          h('div', { class: 'dash-k', text: '오늘 진행도' }),
-          h('div', { class: 'dash-big', attrs: { 'data-testid': 'kid-progress-count' } }, String(doneCount), h('span', { class: 'dash-of', text: '/' + total + ' 완료' }))
-        ),
-        h('div', { class: 'dash-chips' },
-          h('span', { class: 'dash-chip dash-streak', attrs: { 'data-testid': 'kid-streak', 'data-role': 'kid-streak' } }, h('span', { attrs: { 'aria-hidden': 'true' }, text: '🔥 ' }), String(streak) + '일 연속'),
-          h('span', { class: 'dash-chip dash-today', attrs: { 'data-testid': 'kid-today-stars' } }, h('span', { attrs: { 'aria-hidden': 'true' }, text: '⭐ ' }), '오늘 +' + todayStars)
-        )
+    var progressCard = h('div', { class: 'dash-card dash-progress' },
+      h('div', { class: 'dash-k', text: '오늘 진행도' }),
+      h('div', { class: 'dash-big', attrs: { 'data-testid': 'kid-progress-count' } }, String(doneCount), h('span', { class: 'dash-of', text: '/' + total + ' 완료' })),
+      h('div', { class: 'dash-chips' },
+        h('span', { class: 'dash-chip dash-streak', attrs: { 'data-testid': 'kid-streak', 'data-role': 'kid-streak' } }, h('span', { attrs: { 'aria-hidden': 'true' }, text: '🔥 ' }), String(streak) + '일'),
+        h('span', { class: 'dash-chip dash-today', attrs: { 'data-testid': 'kid-today-stars' } }, h('span', { attrs: { 'aria-hidden': 'true' }, text: '⭐ ' }), '+' + todayStars)
       ),
       h('div', { class: 'kbar kbar-meter', attrs: { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(doneCount), 'aria-label': '오늘 진행도' } },
         h('i', { style: { width: pctDone + '%' } }),
-        h('span', { class: 'kbar-mascot', attrs: { 'aria-hidden': 'true' }, style: { left: 'clamp(16px, ' + pctDone + '%, calc(100% - 16px))' }, text: T.emoji })
+        h('span', { class: 'kbar-mascot', attrs: { 'aria-hidden': 'true' }, style: { left: 'clamp(14px, ' + pctDone + '%, calc(100% - 14px))' }, text: T.emoji })
       )
-    ));
-    dash.appendChild(h('div', { class: 'dash-duo' },
-      h('div', { class: 'dash-card dash-level' },
-        h('div', { class: 'dash-k' }, '레벨 ', h('span', { class: 'lv-chip', attrs: { 'data-testid': 'kid-level-n' }, text: 'Lv ' + lv.n })),
-        h('div', { class: 'dash-title', attrs: { 'data-testid': 'kid-level' }, text: lvTitle }),
-        h('div', { class: 'kbar kbar-sub', attrs: { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(lv.pct), 'aria-label': '레벨 게이지' } }, h('i', { style: { width: lv.pct + '%' } })),
-        h('div', { class: 'dash-sub', attrs: { 'data-testid': 'kid-level-left' }, text: lv.next === null ? '최고 랭크 달성! 🌟' : ('다음 랭크까지 ⭐ ' + lv.toNext) })
-      ),
-      h('div', { class: 'dash-card dash-family' },
+    );
+    var levelCard = h('div', { class: 'dash-card dash-level' },
+      h('div', { class: 'dash-k' }, '레벨 ', h('span', { class: 'lv-chip', attrs: { 'data-testid': 'kid-level-n' }, text: 'Lv ' + lv.n })),
+      h('div', { class: 'dash-title', attrs: { 'data-testid': 'kid-level' }, text: lvTitle }),
+      h('div', { class: 'kbar kbar-sub', attrs: { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(lv.pct), 'aria-label': '레벨 게이지' } }, h('i', { style: { width: lv.pct + '%' } })),
+      h('div', { class: 'dash-sub', attrs: { 'data-testid': 'kid-level-left' }, text: lv.next === null ? '최고 랭크 달성! 🌟' : ('다음 랭크까지 ⭐ ' + lv.toNext) })
+    );
+    dash.appendChild(h('div', { class: 'dash-duo' }, progressCard, levelCard));
+    if (isFamilyGoalOn()) {
+      dash.appendChild(h('div', { class: 'dash-card dash-family' },
         h('div', { class: 'dash-k' }, h('span', { attrs: { 'aria-hidden': 'true' }, text: fam.emoji + ' ' }), '가족 목표'),
         h('div', { class: 'dash-title', attrs: { 'data-testid': 'kid-family' }, text: fam.title }),
         h('div', { class: 'kbar kbar-sub', attrs: { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(fam.target), 'aria-valuenow': String(Math.min(famTotal, fam.target)), 'aria-label': '가족 공동 목표' } }, h('i', { style: { width: famPct + '%' } })),
         h('div', { class: 'dash-sub', attrs: { 'data-testid': 'kid-family-count' }, text: '함께 모은 별 ' + famTotal + ' / ' + fam.target + ' ⭐' })
-      )
-    ));
+      ));
+    }
     wrap.appendChild(dash);
 
     if (isRewardShopOn()) {
