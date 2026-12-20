@@ -1063,6 +1063,13 @@ var StudyCheckCore = (function () {
   function goalForDate(goals, itemId, date, weekStartDay) {
     return goalForWeek(goals, itemId, weekStartOf(date, weekStartDay));
   }
+  /* 목표 시작 지점(start_from)의 기준값: 1 이상이면 그 단위를 포함하므로 바로 앞 단위(s-1)까지가 이미 한 양, 0/비움은 0 */
+  function goalBaseline(startFrom) {
+    if (startFrom === null || startFrom === undefined || startFrom === '') return 0;
+    var s = Number(startFrom);
+    if (!isFinite(s) || s <= 0) return 0;
+    return s - 1;
+  }
   function dayAmount(records, goals, itemId, date, weekStartDay) {
     var cur = progressValueOn(records, itemId, date);
     if (cur === null) return null;
@@ -1072,9 +1079,7 @@ var StudyCheckCore = (function () {
       base = prev;
     } else {
       var g = goalForDate(goals, itemId, date, weekStartDay);
-      if (g && g.start_from !== null && g.start_from !== undefined && g.start_from !== '' && isFinite(Number(g.start_from))) {
-        base = Number(g.start_from);
-      }
+      if (g) base = goalBaseline(g.start_from);
     }
     return cur - base;
   }
@@ -1082,10 +1087,12 @@ var StudyCheckCore = (function () {
     var g = goalForWeek(goals, itemId, weekStart);
     if (!g) return null;
     var s = Number(g.start_from), t = Number(g.target_to);
-    if (!isFinite(s) || !isFinite(t) || t <= s) return null;
+    if (!isFinite(s) || !isFinite(t) || s < 0) return null;
+    var base = goalBaseline(g.start_from);
+    if (t <= base) return null;
     var latest = weekLatest(records, itemId, weekStart);
     if (!latest) return null;
-    return (latest.value - s) / (t - s) * 100;
+    return (latest.value - base) / (t - base) * 100;
   }
   function isRecordSubstantive(rec) {
     if (!rec) return false;
@@ -1114,8 +1121,7 @@ var StudyCheckCore = (function () {
       if (isFinite(t)) {
         var prev = prevProgressValue(records, itemId, date);
         if (prev !== null) base = prev;
-        else if (g.start_from !== null && g.start_from !== undefined && g.start_from !== '' && isFinite(Number(g.start_from))) base = Number(g.start_from);
-        else base = 0;
+        else base = goalBaseline(g.start_from);
         var ws = weekStartOf(date, weekStartDay == null ? 1 : Number(weekStartDay));
         var we = addDays(ws, 6);
         var dd = daysBetween(date, we);
@@ -1403,6 +1409,7 @@ var StudyCheckCore = (function () {
     weekLatest: weekLatest,
     goalForWeek: goalForWeek,
     goalForDate: goalForDate,
+    goalBaseline: goalBaseline,
     dayAmount: dayAmount,
     weeklyRate: weeklyRate,
     isRecordSubstantive: isRecordSubstantive,
@@ -4213,7 +4220,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var startIn = h('input', {
       class: 'inp',
       value: existing ? String(existing.start_from) : '',
-      attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: prevLatest ? String(prevLatest.value) : '예: 30', 'aria-label': '시작 지점' }
+      attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: prevLatest ? String(prevLatest.value + 1) : '예: 3', 'aria-label': '시작 지점' }
     });
     var targetIn = h('input', {
       class: 'inp',
@@ -4254,14 +4261,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         lastBox.appendChild(h('button', {
           class: 'btn small',
           attrs: { type: 'button', 'data-testid': 'goal-use-last' },
-          on: { click: function () { startIn.value = String(prevLatest.value); errEl.textContent = ''; startIn.focus(); } }
-        }, '지난주 마지막 기록 ' + prevLatest.value + unit + '을 시작점으로'));
+          on: { click: function () { startIn.value = String(prevLatest.value + 1); errEl.textContent = ''; startIn.focus(); } }
+        }, '지난주 마지막 기록 ' + prevLatest.value + unit + ' 다음(' + (prevLatest.value + 1) + unit + ')부터'));
       }
       body.appendChild(lastBox);
       body.appendChild(h('div', { class: 'two-col' },
-        field('시작 지점 (주 시작 때 위치)', withUnit(startIn, unit)),
+        field('이번 주 시작 지점 (포함)', withUnit(startIn, unit)),
         field('목표 도달 지점', withUnit(targetIn, unit))
       ));
+      body.appendChild(h('div', { class: 'fhint', attrs: { 'data-testid': 'goal-hint' }, text: '시작 지점을 포함해서 세요. 예: 3 → 7' + unit + '이면 3·4·5·6·7' + unit + ' 총 5' + unit }));
       body.appendChild(errEl);
       body.appendChild(h('div', { class: 'btn-row' },
         existing ? h('button', {
@@ -4278,7 +4286,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
             if (s === '' || t === '') { errEl.textContent = '시작 지점과 목표 도달 지점을 모두 입력해 주세요.'; return; }
             var sn = Number(s), tn = Number(t);
             if (!isFinite(sn) || !isFinite(tn) || sn < 0 || tn < 0) { errEl.textContent = '0 이상의 숫자로 입력해 주세요.'; return; }
-            if (tn <= sn) { errEl.textContent = '목표 도달 지점은 시작 지점보다 커야 해요.'; targetIn.focus(); return; }
+            if (tn <= C.goalBaseline(sn)) {
+              errEl.textContent = sn > 0
+                ? '목표 도달 지점은 시작 지점(' + sn + ') 이상이어야 해요. (시작 지점 포함)'
+                : '목표 도달 지점은 1 이상이어야 해요.';
+              targetIn.focus(); return;
+            }
             setGoal(item.id, weekStart, sn, tn);
             closeSheet();
             toast('주간 목표를 저장했어요');
