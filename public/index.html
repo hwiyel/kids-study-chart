@@ -1583,7 +1583,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   var tabsOK = ['today', 'week', 'calendar', 'manage'];
   var savedTab = readSession('sc_tab', 'today');
   var state = {
-    view: 'parent',
+    view: 'child',
     tab: tabsOK.indexOf(savedTab) >= 0 ? savedTab : 'today',
     childId: readSession('sc_child_id', ''),
     weekStart: C.weekStartOf(today, weekStartDay()),
