@@ -640,6 +640,11 @@
 
   /* 할 일 카드 (반복형·진도형 한 줄 버튼) */
   .kid-list{display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+  .kid-sec-label{font-size:13px;font-weight:800;color:var(--k-head-sub);letter-spacing:.02em;padding:4px 4px 0;display:flex;align-items:center;justify-content:space-between}
+  .kid-req-tag{font-family:Pretendard,system-ui,sans-serif;font-size:11px;font-weight:800;border-radius:999px;padding:2px 7px;flex:none;line-height:1.4}
+  .kid-req-tag.req{background:rgba(27,127,75,.14);color:#14633a}
+  .kid-req-tag.opt{background:var(--k-chip);color:var(--k-sub)}
+  .kid-item.done .kid-req-tag{background:rgba(0,0,0,.14);color:var(--k-accent-ink)}
   .kid-item{appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:12px;width:100%;min-height:68px;padding:12px 14px;border-radius:20px;background:var(--k-card);color:var(--k-card-ink);text-align:left;font-size:18px;font-weight:700;box-shadow:var(--k-shadow);transition:transform 120ms ease-out, background 160ms ease-out}
   .kid-item:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.3)}
   .kid-box{width:34px;height:34px;border-radius:999px;border:3px solid var(--k-card-ink);display:grid;place-items:center;flex:none;color:transparent;background:var(--k-chip)}
@@ -1358,6 +1363,7 @@ var StudyCheckRewards = (function () {
   'use strict';
 
   var DEFAULT_POINTS = 10;
+  var DAILY_REQUIRED_POINTS = 10;
   var LEVEL_STEPS = [0, 60, 150, 280, 450, 680, 980, 1360, 1850];
 
   /* 항목별 별 포인트 — item.points 가 없으면 기본 +10⭐ */
@@ -1365,36 +1371,54 @@ var StudyCheckRewards = (function () {
     if (item && typeof item.points === 'number' && isFinite(item.points) && item.points >= 0) return item.points;
     return DEFAULT_POINTS;
   }
-  function itemMap(items) {
-    var m = {};
-    (items || []).forEach(function (it) { m[it.id] = it; });
-    return m;
+  function isRequiredItem(item) {
+    return !(item && item.required === false);
   }
-  /* 완료(done) 레코드마다 그 항목의 별을 적립한 것으로 계산한다 */
-  function earnedFor(records, items, childId) {
-    var byId = itemMap(items), sum = 0;
+  function isItemDoneOn(records, childId, item, date) {
+    var rec = StudyCheckCore.findRecord(records, date, childId, item.id);
+    if (item.type === 'repeat') return !!(rec && rec.status === 'done');
+    return StudyCheckCore.isProgressDone(rec);
+  }
+  function requiredItemsOn(items, childId, date) {
+    return (items || []).filter(function (it) {
+      if (it.child_id !== childId || it.active === false) return false;
+      if (!isRequiredItem(it)) return false;
+      if (it.type === 'repeat') return StudyCheckCore.isScheduledDay(it, date);
+      return true;
+    });
+  }
+  /* 해당 날짜의 활성 필수 항목을 전부 완료했는지 */
+  function isDayRequiredDone(records, items, childId, date) {
+    var reqs = requiredItemsOn(items, childId, date);
+    if (!reqs.length) return false;
+    for (var i = 0; i < reqs.length; i++) {
+      if (!isItemDoneOn(records, childId, reqs[i], date)) return false;
+    }
+    return true;
+  }
+  function uniqueDatesForChild(records, childId) {
+    var seen = {}, dates = [];
     (records || []).forEach(function (r) {
-      if (r.child_id !== childId) return;
-      if (r.status !== 'done') return;
-      sum += pointsFor(byId[r.item_id]);
+      if (r.child_id === childId && r.date && !seen[r.date]) { seen[r.date] = true; dates.push(r.date); }
+    });
+    return dates;
+  }
+  /* 하루 필수 항목을 모두 완료한 날마다 +10점 적립 */
+  function earnedFor(records, items, childId) {
+    var sum = 0;
+    uniqueDatesForChild(records, childId).forEach(function (d) {
+      if (isDayRequiredDone(records, items, childId, d)) sum += DAILY_REQUIRED_POINTS;
     });
     return sum;
   }
   function todayEarned(records, items, childId, date) {
-    var byId = itemMap(items), sum = 0;
-    (records || []).forEach(function (r) {
-      if (r.child_id !== childId || r.date !== date) return;
-      if (r.status !== 'done') return;
-      sum += pointsFor(byId[r.item_id]);
-    });
-    return sum;
+    return isDayRequiredDone(records, items, childId, date) ? DAILY_REQUIRED_POINTS : 0;
   }
-  /* 가족 공동 목표 — 두 아이가 함께 모은 별의 합(쓰지 않은 별이 아니라 모은 별 전체) */
+  /* 가족 공동 목표 — 각 아이가 모은 점수의 합 */
   function familyEarned(records, items) {
-    var byId = itemMap(items), sum = 0;
-    (records || []).forEach(function (r) {
-      if (r.status !== 'done') return;
-      sum += pointsFor(byId[r.item_id]);
+    var seen = {}, sum = 0;
+    (items || []).forEach(function (it) {
+      if (it.child_id && !seen[it.child_id]) { seen[it.child_id] = true; sum += earnedFor(records, items, it.child_id); }
     });
     return sum;
   }
@@ -1410,10 +1434,16 @@ var StudyCheckRewards = (function () {
   function balanceOf(earned, spent) { return Math.max(0, earned - spent); }
   function spendableOf(earned, spent, pending) { return earned - spent - pending; }
 
-  /* 연속 달성 스트릭: 오늘(아직 체크 전이면 어제까지)부터 거꾸로 이어지는 '완료 기록이 있는 날' 수 */
-  function streak(records, childId, today) {
+  /* 연속 달성 스트릭: 필수를 모두 완료한 날 기준(items 없으면 완료 기록 기준) */
+  function streak(records, childId, today, items) {
     var days = {};
-    (records || []).forEach(function (r) { if (r.child_id === childId && r.status === 'done') days[r.date] = true; });
+    if (Array.isArray(items)) {
+      uniqueDatesForChild(records, childId).forEach(function (d) {
+        if (isDayRequiredDone(records, items, childId, d)) days[d] = true;
+      });
+    } else {
+      (records || []).forEach(function (r) { if (r.child_id === childId && r.status === 'done') days[r.date] = true; });
+    }
     var cur = today;
     if (!days[cur]) cur = StudyCheckCore.addDays(cur, -1);
     var n = 0;
@@ -1435,8 +1465,11 @@ var StudyCheckRewards = (function () {
 
   return {
     DEFAULT_POINTS: DEFAULT_POINTS,
+    DAILY_REQUIRED_POINTS: DAILY_REQUIRED_POINTS,
     LEVEL_STEPS: LEVEL_STEPS,
     pointsFor: pointsFor,
+    isRequiredItem: isRequiredItem,
+    isDayRequiredDone: isDayRequiredDone,
     earnedFor: earnedFor,
     todayEarned: todayEarned,
     familyEarned: familyEarned,
@@ -2478,10 +2511,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   }
 
   function renderManageItem(child, item, idx, total) {
-    var cap = item.type === 'repeat'
+    var reqLabel = R.isRequiredItem(item) ? '필수' : '선택';
+    var cap = reqLabel + ' · ' + (item.type === 'repeat'
       ? ('반복형 · ' + C.weekdayText(item.weekdays))
-      : ('진도형 · ' + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : ''));
-    cap += ' · ⭐' + R.pointsFor(item);
+      : ('진도형 · ' + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : '')));
     var sw = h('button', {
       class: 'switch-wrap small',
       attrs: { type: 'button', role: 'switch', 'aria-checked': item.active ? 'true' : 'false', 'aria-label': item.name + ' 사용 ' + (item.active ? '끄기' : '켜기'), 'data-role': 'toggle-active', 'data-item-id': item.id },
@@ -3516,7 +3549,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
     var total = items.length;
     var st = childStats(child.id);
-    var streak = R.streak(db.records, child.id, date);
+    var streak = R.streak(db.records, child.id, date, db.items);
     var todayStars = R.todayEarned(db.records, db.items, child.id, date);
     var lv = R.levelInfo(st.earned);
     var lvTitle = T.levelTitles[Math.min(lv.idx, T.levelTitles.length - 1)];
@@ -3568,13 +3601,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       return wrap;
     }
 
-    var list = h('div', { class: 'kid-list' });
-    items.forEach(function (item) {
+    var reqItems = items.filter(function (it) { return R.isRequiredItem(it); });
+    var optItems = items.filter(function (it) { return !R.isRequiredItem(it); });
+    function makeKidItemEl(item) {
       if (item.type === 'repeat') {
         var rec = C.findRecord(db.records, date, child.id, item.id);
         var done = !!(rec && rec.status === 'done');
-        var pts = R.pointsFor(item);
-        list.appendChild(h('button', {
+        var isReq = R.isRequiredItem(item);
+        return h('button', {
           class: 'kid-item' + (done ? ' done' : ''),
           attrs: { type: 'button', 'aria-pressed': done ? 'true' : 'false', 'data-item-id': item.id, 'data-role': 'kid-repeat' },
           on: { click: function () {
@@ -3589,14 +3623,29 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           h('span', { class: 'kid-box' }, done ? ic('check', 24) : null),
           h('span', { class: 'kid-name', text: item.name }),
           h('span', { class: 'kid-rside' },
-            h('span', { class: 'kid-state', text: done ? '했어요' : '눌러서 체크' }),
-            h('span', { class: 'kid-star', text: (done ? '+' : '') + pts + '⭐' })
+            h('span', { class: 'kid-req-tag ' + (isReq ? 'req' : 'opt'), text: isReq ? '필수' : '선택' }),
+            h('span', { class: 'kid-state', text: done ? '했어요' : '눌러서 체크' })
           )
-        ));
-      } else {
-        list.appendChild(renderChildProgress(child, item, date));
+        );
       }
-    });
+      return renderChildProgress(child, item, date);
+    }
+
+    var list = h('div', { class: 'kid-list' });
+    if (reqItems.length && optItems.length) {
+      list.appendChild(h('div', { class: 'kid-sec-label' },
+        h('span', { text: '필수 할 일' }),
+        h('span', { text: '다 하면 오늘 +10점' })
+      ));
+    }
+    reqItems.forEach(function (item) { list.appendChild(makeKidItemEl(item)); });
+    if (optItems.length) {
+      list.appendChild(h('div', { class: 'kid-sec-label' },
+        h('span', { text: '선택 할 일' }),
+        h('span', { text: '더 해볼까요?' })
+      ));
+      optItems.forEach(function (item) { list.appendChild(makeKidItemEl(item)); });
+    }
     wrap.appendChild(list);
 
     if (doneCount === items.length) {
@@ -3666,8 +3715,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         h('span', { class: 'kid-prog-sub', attrs: { 'data-role': 'kid-sub' }, text: subText })
       ),
       h('span', { class: 'kid-rside' },
-        h('span', { class: 'kid-state', text: done ? '했어요' : '눌러서 체크' }),
-        h('span', { class: 'kid-star', text: (done ? '+' : '') + pts + '⭐' })
+        h('span', { class: 'kid-req-tag ' + (R.isRequiredItem(item) ? 'req' : 'opt'), text: R.isRequiredItem(item) ? '필수' : '선택' }),
+        h('span', { class: 'kid-state', text: done ? '했어요' : '눌러서 체크' })
       )
     );
   }
@@ -3676,17 +3725,17 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function openItemModal(child, item) {
     var isNew = !item;
     var type = isNew ? 'repeat' : item.type;
+    var isReq = isNew ? true : R.isRequiredItem(item);
     var weekdays = isNew ? [] : C.normalizeWeekdays(item.weekdays);
     var unit = isNew ? '쪽' : (item.unit || '쪽');
     var total = isNew ? '' : (item.total_amount === null || item.total_amount === undefined ? '' : String(item.total_amount));
-    var pts = isNew ? 10 : R.pointsFor(item);
 
     var errEl = h('div', { class: 'err', attrs: { role: 'alert' } });
     var nameIn = h('input', { class: 'inp', value: isNew ? '' : item.name, attrs: { type: 'text', maxlength: '40', placeholder: '예: 한글 책읽기', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': '항목 이름' } });
     var unitIn = h('input', { class: 'inp', value: unit, attrs: { type: 'text', maxlength: '8', placeholder: '쪽', autocomplete: 'off', 'aria-label': '단위' } });
     var totalIn = h('input', { class: 'inp', value: total, attrs: { type: 'number', inputmode: 'numeric', min: '1', step: '1', placeholder: '선택 (예: 120)', 'aria-label': '전체 분량' } });
-    var ptsIn = h('input', { class: 'inp', value: String(pts), attrs: { type: 'number', inputmode: 'numeric', min: '0', max: '999', step: '1', placeholder: '10', 'aria-label': '별 포인트' } });
 
+    var reqBox = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': '필수/선택 구분' } });
     var typeBox = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': '항목 유형' } });
     var repeatBox = h('div', { class: 'form-box' });
     var progressBox = h('div', { class: 'form-box' });
@@ -3695,6 +3744,18 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var wdHint = h('div', { class: 'fhint' });
     var unitChips = h('div', { class: 'chips' });
 
+    function paintReq() {
+      while (reqBox.firstChild) reqBox.removeChild(reqBox.firstChild);
+      [[true, '필수'], [false, '선택']].forEach(function (t) {
+        reqBox.appendChild(h('button', {
+          class: 'seg-btn' + (isReq === t[0] ? ' on' : ''),
+          attrs: { type: 'button', 'aria-pressed': isReq === t[0] ? 'true' : 'false', 'data-required': t[0] ? 'true' : 'false' },
+          text: t[1],
+          on: { click: function () { isReq = t[0]; paintReq(); } }
+        }));
+      });
+    }
+    paintReq();
     function paintType() {
       while (typeBox.firstChild) typeBox.removeChild(typeBox.firstChild);
       [['repeat', '반복형'], ['progress', '진도형']].forEach(function (t) {
@@ -3762,21 +3823,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       errEl.textContent = '';
       var name = nameIn.value.trim();
       if (!name) { errEl.textContent = '이름을 입력해 주세요.'; nameIn.focus(); return; }
-      var ptsRaw = ptsIn.value.trim();
-      var ptsNum = 10;
-      if (ptsRaw !== '') {
-        var pn = Number(ptsRaw);
-        if (!isFinite(pn) || pn < 0 || Math.floor(pn) !== pn || pn > 999) { errEl.textContent = '별 포인트는 0~999 사이 정수로 입력해 주세요.'; ptsIn.focus(); return; }
-        ptsNum = pn;
-      }
       if (type === 'repeat') {
         var wd = C.normalizeWeekdays(weekdays);
         if (isNew) {
-          db.items.push({ id: uid('it'), child_id: child.id, name: name, type: 'repeat', weekdays: wd, active: true, sort_order: nextSortOrder(child.id), points: ptsNum });
+          db.items.push({ id: uid('it'), child_id: child.id, name: name, type: 'repeat', required: isReq, weekdays: wd, active: true, sort_order: nextSortOrder(child.id) });
         } else {
           item.name = name;
+          item.required = isReq;
           item.weekdays = wd;
-          if (ptsNum === 10) { delete item.points; } else { item.points = ptsNum; }
+          delete item.points;
         }
       } else {
         var u = unitIn.value.trim() || '쪽';
@@ -3788,12 +3843,13 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           totalNum = n;
         }
         if (isNew) {
-          db.items.push({ id: uid('it'), child_id: child.id, name: name, type: 'progress', unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id), points: ptsNum });
+          db.items.push({ id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) });
         } else {
           item.name = name;
+          item.required = isReq;
           item.unit = u;
           item.total_amount = totalNum;
-          if (ptsNum === 10) { delete item.points; } else { item.points = ptsNum; }
+          delete item.points;
         }
       }
       store.saveItems(db.items);
@@ -3806,7 +3862,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       sheet.appendChild(sheetHeader(isNew ? '항목 추가 · ' + child.name : '항목 수정 · ' + child.name, ctx));
       sheet.appendChild(h('div', { class: 'form' },
         field('이름', nameIn),
-        field('별 포인트', ptsIn, '이 항목을 하면 쌓이는 별이에요. 비워 두면 기본 10개'),
+        h('div', { class: 'form-box' }, h('div', { class: 'flabel', text: '구분' }), reqBox, h('div', { class: 'fhint', text: '그날 필수 항목을 모두 완료하면 레벨 점수 +10점이 채워져요.' })),
         isNew ? h('div', { class: 'form-box' }, h('div', { class: 'flabel', text: '유형' }), typeBox) : h('div', { class: 'fhint', text: type === 'repeat' ? '반복형 항목이에요.' : '진도형 항목이에요.' }),
         repeatBox,
         progressBox,
