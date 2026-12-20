@@ -938,7 +938,7 @@ var StudyCheckCore = (function () {
     var wd = normalizeWeekdays(item.weekdays);
     return wd.length > 0 && wd.indexOf(dow(date)) === -1;
   }
-  function appliesOn(item, date) { return !isOffDay(item, date); }
+  function appliesOn(item, date) { return !isOffDay(item, date); }  function isScheduledDay(item, date) { return appliesOn(item, date); }
   function weekdayText(weekdays) {
     var wd = normalizeWeekdays(weekdays);
     if (!wd.length) return '매일';
@@ -1326,7 +1326,7 @@ var StudyCheckCore = (function () {
     fmtWeekRange: fmtWeekRange,
     normalizeWeekdays: normalizeWeekdays,
     isOffDay: isOffDay,
-    appliesOn: appliesOn,
+    appliesOn: appliesOn, isScheduledDay: isScheduledDay,
     weekdayText: weekdayText,
     itemsForChild: itemsForChild,
     findRecord: findRecord,
