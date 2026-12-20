@@ -2987,6 +2987,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     card.appendChild(h('div', { class: 'card-sub', text: shopOn
       ? '아이가 모은 별(⭐)로 요청할 수 있는 보상이에요. 요청이 오면 오늘 탭 맨 위에 승인 대기가 떠요.'
       : '지금은 꺼져 있어 아이 화면에 보상 상점이 보이지 않아요. 원할 때 위 스위치로 켤 수 있어요.' }));
+    if (!shopOn) return card;
     var list = rewardsList();
     var box = h('div', { class: 'mitem-list' });
     if (!list.length) box.appendChild(h('div', { class: 'empty', text: '보상이 없어요. 아래에서 추가해 보세요.' }));
@@ -3047,6 +3048,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     card.appendChild(h('div', { class: 'card-sub', text: fgOn
       ? '가족이 함께 모은 별의 합으로 채우는 팀 목표예요. 아이들을 비교하지 않고 함께 채워요.'
       : '지금은 꺼져 있어 아이 화면에 가족 목표가 보이지 않아요. 원할 때 위 스위치로 켤 수 있어요.' }));
+    if (!fgOn) return card;
     card.appendChild(h('div', { class: 'fg-preview t-space', attrs: { 'data-testid': 'family-preview' } },
       h('span', { class: 'fg-emoji', attrs: { 'aria-hidden': 'true' }, text: f.emoji }),
       h('div', { class: 'fg-info' },
