@@ -3688,7 +3688,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         b.classList.toggle('on', b.textContent === cur);
       }
     }
-    ['쪽', '문제', '단원', '강'].forEach(function (u) {
+    ['쪽', '문제', '단원', '강', 'Day'].forEach(function (u) {
       unitChips.appendChild(h('button', {
         class: 'chip' + (u === unit ? ' on' : ''),
         attrs: { type: 'button', text: u },
