@@ -31,11 +31,11 @@ cd kids-study-chart
 docker compose up -d
 ```
 
-브라우저에서 `http://<서버 IP>:8090` 을 엽니다.
+브라우저에서 `http://<서버 IP>:18090` 을 엽니다.
 
 | 항목 | 값 |
 | --- | --- |
-| 접속 주소 | `http://<서버 IP>:8090` |
+| 접속 주소 | `http://<서버 IP>:18090` |
 | 기본 부모 PIN | `0000` (관리 탭 → 부모 PIN, 또는 우측 상단 ⚙) |
 | 데이터 파일 | `./data/study_chart.db` (컨테이너 안 `/data/study_chart.db`) |
 | 타임존 | `TZ=Asia/Seoul` |
@@ -107,7 +107,7 @@ sqlite3 data/study_chart.db ".backup 'backup-$(date +%F).db'"
 
 ```caddyfile
 study.example.com {
-    reverse_proxy localhost:8090
+    reverse_proxy localhost:18090
 }
 ```
 
@@ -122,7 +122,7 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/study.example.com/privkey.pem;
 
     location / {
-        proxy_pass http://127.0.0.1:8090;
+        proxy_pass http://127.0.0.1:18090;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -155,7 +155,7 @@ server {
 ├── server.py             # Flask + SQLite 동기화 API
 ├── requirements.txt      # flask>=3.0, gunicorn>=21.0
 ├── Dockerfile            # python:3.12-slim, 포트 8090
-├── docker-compose.yml    # 8090:8090, ./data:/data, TZ=Asia/Seoul
+├── docker-compose.yml    # 18090:8090, ./data:/data, TZ=Asia/Seoul
 ├── .gitignore
 ├── .dockerignore
 └── README.md

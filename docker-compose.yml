@@ -3,7 +3,7 @@ services:
     build: .
     container_name: kids-study-chart
     ports:
-      - "8090:8090"
+      - "18090:8090"
     volumes:
       - ./data:/data
     environment:
