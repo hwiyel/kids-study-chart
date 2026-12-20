@@ -3682,12 +3682,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var tm = C.timerMinutesOf(item);
       if (tm <= 0) return el; /* 타이머 없는 항목은 기존 카드 그대로 — 화면이 복잡해지지 않는다 */
       var done = el.classList.contains('done');
+      /* 오늘 이미 완료된 항목은 타이머 버튼을 숨기고 일반 완료 카드(.kid-item.done)처럼 그대로 보여 준다 */
+      if (done) return el;
       var timerBtn = h('button', {
         class: 'kid-timer-btn',
         attrs: { type: 'button', 'data-role': 'kid-timer', 'data-item-id': item.id, 'data-timer-min': String(tm), 'aria-label': item.name + ' ' + tm + '분 집중 타이머 열기' },
         on: { click: function () { openFocusTimer(child, item); } }
       }, '⏱ ', tm + '분 집중');
-      return h('div', { class: 'kid-card' + (done ? ' done' : ''), attrs: { 'data-timer-card': item.id } },
+      return h('div', { class: 'kid-card', attrs: { 'data-timer-card': item.id } },
         el,
         h('div', { class: 'kid-timer-strip' }, timerBtn)
       );
