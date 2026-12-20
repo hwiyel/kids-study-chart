@@ -477,6 +477,7 @@
   .mitem-name{flex:1;min-width:0;font-size:15px;font-weight:700}
   .mitem.off .mitem-name{color:var(--quiet)}
   .mtag{font-size:12px;color:var(--quiet);flex:none}
+  .mtimer{flex:none;font-size:11px;font-weight:800;line-height:1.4;padding:2px 8px;border-radius:999px;background:var(--card);color:var(--text);white-space:nowrap}
   .mitem-sub{display:flex;align-items:center;gap:8px;min-height:44px;padding-bottom:2px}
   .mitem-cap{font-size:12px;color:var(--quiet);flex:1;min-width:0;line-height:1.4}
   .mitem-acts{display:flex;align-items:center;gap:4px;flex:none}
@@ -665,6 +666,17 @@
   .kid-item.done .kid-badge.none{opacity:.72}
   .kid-prog-sub{font-size:12px;font-weight:500;color:var(--k-sub);line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
   .kid-item.done .kid-prog-sub{color:var(--k-accent-ink);opacity:.82}
+  /* 집중 타이머가 있는 항목 카드 — 체크 버튼과 타이머 버튼을 겹치지 않는 두 <button>으로 나란히 둔다 */
+  .kid-card{background:var(--k-card);color:var(--k-card-ink);border-radius:20px;box-shadow:var(--k-shadow);overflow:hidden;transition:background 160ms ease-out}
+  .kid-card.done{background:var(--k-accent);color:var(--k-accent-ink)}
+  .kid-card > .kid-item{width:100%;background:transparent;box-shadow:none;border-radius:0;padding-bottom:8px}
+  .kid-card > .kid-item.done{background:transparent;color:inherit}
+  .kid-card > .kid-item:active{transform:none;box-shadow:none;background:rgba(0,0,0,.04)}
+  .kid-timer-strip{display:flex;justify-content:flex-end;padding:0 12px 10px}
+  .kid-timer-btn{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 16px;border-radius:999px;background:var(--k-card-ink);color:var(--k-card);font-family:Pretendard,system-ui,sans-serif;font-size:14px;font-weight:800;white-space:nowrap;box-shadow:0 3px 0 rgba(0,0,0,.18);transition:transform 120ms ease-out}
+  .kid-timer-btn:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(0,0,0,.18)}
+  .kid-card.done .kid-timer-btn{background:var(--k-accent-ink);color:var(--k-accent)}
+  .kid-card .kid-timer-btn:focus-visible{outline:3px solid var(--k-card-ink);outline-offset:2px}
 
   .child-view .card{background:var(--k-card);color:var(--k-card-ink);box-shadow:var(--k-shadow-soft)}
   .child-view .empty{color:var(--k-sub)}
@@ -763,6 +775,34 @@
   .theme-pick.on{border-color:var(--k-accent);box-shadow:inset 0 0 0 999px rgba(0,0,0,.08), 0 0 0 3px var(--k-accent), 0 4px 0 rgba(0,0,0,.2)}
   .theme-pick .tp-emoji{font-size:34px;line-height:1}
   .theme-pick .tp-check{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:999px;background:var(--k-accent);color:var(--k-accent-ink);display:grid;place-items:center}
+
+  /* 집중 타이머 모달 — 화면 중앙의 큰 팝업 */
+  .overlay.timer-overlay{align-items:center;padding:16px;z-index:120}
+  .sheet.timer-sheet{width:100%;max-width:360px;background:var(--k-card);color:var(--k-card-ink);border-radius:28px;padding:18px 18px calc(16px + env(safe-area-inset-bottom));text-align:center;overflow-y:auto;max-height:92vh}
+  .sheet.timer-sheet button:focus-visible{outline:3px solid var(--k-card-ink);outline-offset:2px}
+  .sheet.timer-sheet .ft-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;text-align:left}
+  .ft-titles{min-width:0}
+  .ft-title{font-family:Jua,Pretendard,system-ui,sans-serif;font-weight:400;font-size:23px;line-height:1.2;letter-spacing:-.01em;text-wrap:balance}
+  .ft-sub{font-size:13px;font-weight:700;color:var(--k-sub);margin-top:2px}
+  .sheet.timer-sheet .ft-x{color:var(--k-card-ink);background:var(--k-chip)}
+  .ft-ring-wrap{position:relative;width:230px;height:230px;max-width:72vw;max-height:72vw;margin:10px auto 6px}
+  .ft-ring{display:block;width:100%;height:100%;transform:rotate(-90deg)}
+  .ft-ring circle{fill:none;stroke-width:14;stroke-linecap:round}
+  .ft-ring .ft-ring-bg{stroke:var(--k-track)}
+  .ft-ring .ft-ring-fg{stroke:var(--k-card-ink);transition:stroke-dashoffset 120ms linear}
+  .ft-ring-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 34px}
+  .ft-time{font-family:Jua,Pretendard,system-ui,sans-serif;font-weight:400;font-size:clamp(40px,13vw,56px);line-height:1;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+  .ft-status{font-family:Pretendard,system-ui,sans-serif;font-size:12px;font-weight:700;color:var(--k-sub);line-height:1.35;text-wrap:balance}
+  .ft-controls{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+  .ft-btn{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:52px;border-radius:16px;padding:0 14px;font-size:17px;font-weight:800;white-space:nowrap;transition:transform 120ms ease-out}
+  .ft-btn:active{transform:scale(.97)}
+  .ft-btn.primary{background:var(--k-card-ink);color:var(--k-card)}
+  .ft-btn.soft{background:var(--k-chip);color:var(--k-card-ink)}
+  .ft-duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ft-duo .ft-btn{font-size:15px;min-height:48px}
+  .ft-close{width:100%;min-height:44px;border-radius:14px;font-size:14px;font-weight:700;color:var(--k-sub);margin-top:8px}
+  .sheet.timer-sheet.finished .ft-controls{display:none}
+  .sheet.timer-sheet.finished .ft-close{margin-top:10px;background:var(--k-card-ink);color:var(--k-card);min-height:52px;font-size:16px;font-weight:800}
 
   /* pin */
   .pin-body{display:flex;flex-direction:column;align-items:center;gap:12px}
@@ -1106,6 +1146,30 @@ var StudyCheckCore = (function () {
     return Math.round(rate);
   }
 
+  /* ---------- 집중 타이머 (항목의 선택 설정 timer_minutes) ---------- */
+  /* 타이머 분(정수). 없거나 0 이하면 타이머를 쓰지 않는 항목 */
+  function timerMinutesOf(item) {
+    if (!item) return 0;
+    var n = Number(item.timer_minutes);
+    if (!isFinite(n) || n <= 0) return 0;
+    return Math.floor(n);
+  }
+  /* 남은 밀리초를 MM:SS 문자열로 (남은 시간이 있으면 올림해서 00:00 전까지 초를 다 채운다) */
+  function formatTimer(ms) {
+    var totalSec = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+    var m = Math.floor(totalSec / 60), s = totalSec % 60;
+    return pad2(m) + ':' + pad2(s);
+  }
+  /* 링 진행률 0~1 (지난 시간 / 전체 시간) */
+  function timerProgress(remainingMs, totalMs) {
+    var t = Number(totalMs) || 0;
+    if (t <= 0) return 1;
+    var r = Number(remainingMs) || 0;
+    if (r < 0) r = 0;
+    if (r > t) r = t;
+    return (t - r) / t;
+  }
+
   /* ---------- seed (범용 초기값 — 관리 탭에서 언제든 바꿀 수 있어요) ---------- */
   function initialChildren() {
     return [
@@ -1345,6 +1409,9 @@ var StudyCheckCore = (function () {
     dailyTargetFor: dailyTargetFor,
     overallRate: overallRate,
     pct: pct,
+    timerMinutesOf: timerMinutesOf,
+    formatTimer: formatTimer,
+    timerProgress: timerProgress,
     initialChildren: initialChildren,
     initialItems: initialItems,
     initialSettings: initialSettings,
@@ -1383,7 +1450,7 @@ var StudyCheckRewards = (function () {
     return (items || []).filter(function (it) {
       if (it.child_id !== childId || it.active === false) return false;
       if (!isRequiredItem(it)) return false;
-      if (it.type === 'repeat') return StudyCheckCore.isScheduledDay(it, date);
+      if (it.type === 'repeat') return StudyCheckCore.appliesOn(it, date);
       return true;
     });
   }
@@ -1469,6 +1536,8 @@ var StudyCheckRewards = (function () {
     LEVEL_STEPS: LEVEL_STEPS,
     pointsFor: pointsFor,
     isRequiredItem: isRequiredItem,
+    isItemDoneOn: isItemDoneOn,
+    requiredItemsOn: requiredItemsOn,
     isDayRequiredDone: isDayRequiredDone,
     earnedFor: earnedFor,
     todayEarned: todayEarned,
@@ -1693,7 +1762,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   }
 
   /* ---------- modal shell ---------- */
+  var sheetCloseHook = null; /* 시트가 닫힐 때(닫기·배경 클릭·Esc·다른 시트 열기) 정리 작업을 한 번 실행 */
   function closeSheet() {
+    var hook = sheetCloseHook;
+    sheetCloseHook = null;
+    if (hook) { try { hook(); } catch (e) { /* 정리 실패가 닫기를 막지 않는다 */ } }
     while (modalRoot.firstChild) modalRoot.removeChild(modalRoot.firstChild);
     document.documentElement.classList.remove('modal-open');
   }
@@ -2512,6 +2585,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
   function renderManageItem(child, item, idx, total) {
     var reqLabel = R.isRequiredItem(item) ? '필수' : '선택';
+    var timerMin = C.timerMinutesOf(item);
     var cap = reqLabel + ' · ' + (item.type === 'repeat'
       ? ('반복형 · ' + C.weekdayText(item.weekdays))
       : ('진도형 · ' + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : '')));
@@ -2549,6 +2623,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         sw
       ),
       h('div', { class: 'mitem-sub' },
+        timerMin > 0 ? h('span', { class: 'mtimer', attrs: { 'data-role': 'item-timer-badge', 'data-timer-min': String(timerMin), 'aria-label': '집중 타이머 ' + timerMin + '분' }, text: '⏱ ' + timerMin + '분' }) : null,
         h('span', { class: 'mitem-cap', text: cap }),
         h('span', { class: 'mitem-acts' }, up, down, edit)
       )
@@ -3512,7 +3587,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var ctk = themeOfChild(ch.id), CT = THEMES[ctk];
       var on = !!(child && child.id === ch.id);
       var st = childStats(ch.id);
-      var stk = R.streak(db.records, ch.id, today);
+      var stk = R.streak(db.records, ch.id, today, db.items);
       picker.appendChild(h('button', {
         class: 'kid t-' + ctk + (on ? ' on' : ''),
         attrs: { type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-child': ch.id, 'data-testid': 'kid-pick-' + ch.id },
@@ -3603,12 +3678,26 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
     var reqItems = items.filter(function (it) { return R.isRequiredItem(it); });
     var optItems = items.filter(function (it) { return !R.isRequiredItem(it); });
+    function withTimerCard(item, el) {
+      var tm = C.timerMinutesOf(item);
+      if (tm <= 0) return el; /* 타이머 없는 항목은 기존 카드 그대로 — 화면이 복잡해지지 않는다 */
+      var done = el.classList.contains('done');
+      var timerBtn = h('button', {
+        class: 'kid-timer-btn',
+        attrs: { type: 'button', 'data-role': 'kid-timer', 'data-item-id': item.id, 'data-timer-min': String(tm), 'aria-label': item.name + ' ' + tm + '분 집중 타이머 열기' },
+        on: { click: function () { openFocusTimer(child, item); } }
+      }, '⏱ ', tm + '분 집중');
+      return h('div', { class: 'kid-card' + (done ? ' done' : ''), attrs: { 'data-timer-card': item.id } },
+        el,
+        h('div', { class: 'kid-timer-strip' }, timerBtn)
+      );
+    }
     function makeKidItemEl(item) {
       if (item.type === 'repeat') {
         var rec = C.findRecord(db.records, date, child.id, item.id);
         var done = !!(rec && rec.status === 'done');
         var isReq = R.isRequiredItem(item);
-        return h('button', {
+        return withTimerCard(item, h('button', {
           class: 'kid-item' + (done ? ' done' : ''),
           attrs: { type: 'button', 'aria-pressed': done ? 'true' : 'false', 'data-item-id': item.id, 'data-role': 'kid-repeat' },
           on: { click: function () {
@@ -3626,9 +3715,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
             h('span', { class: 'kid-req-tag ' + (isReq ? 'req' : 'opt'), text: isReq ? '필수' : '선택' }),
             h('span', { class: 'kid-state', text: done ? '했어요' : '눌러서 체크' })
           )
-        );
+        ));
       }
-      return renderChildProgress(child, item, date);
+      return withTimerCard(item, renderChildProgress(child, item, date));
     }
 
     var list = h('div', { class: 'kid-list' });
@@ -3721,6 +3810,160 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     );
   }
 
+  /* ---------- 집중 타이머 모달 ---------- */
+  var ftState = null; /* 화면에 열린 집중 타이머 모달의 상태(인터벌 등) */
+
+  function completeTimerItem(child, item, tk) {
+    var T = THEMES[tk] || THEMES.space;
+    var date = today;
+    var wasDone = R.isItemDoneOn(db.records, child.id, item, date);
+    if (!wasDone) {
+      if (item.type === 'repeat') upsertRecord(date, child.id, item, { status: 'done' });
+      else childCheckProgress(date, child.id, item);
+      render();
+      childCelebrate(child, item, T);
+    } else {
+      render();
+      showCheer(T.emoji + ' 타이머 완료!', item.name + ' · ' + C.timerMinutesOf(item) + '분 집중 끝!', T);
+      confetti(T, 0.8);
+      playCheer(tk, 'check');
+      toast('⏱ ' + item.name + ' 타이머가 끝났어요');
+    }
+  }
+
+  function openFocusTimer(child, item) {
+    var mins = C.timerMinutesOf(item);
+    if (mins <= 0) return;
+    if (ftState && ftState.interval) clearInterval(ftState.interval);
+    var s = ftState = { interval: null };
+    var tk = themeOfChild(child.id);
+    var totalMs = mins * 60 * 1000;
+    var running = false, finished = false, remaining = totalMs, endsAt = 0;
+    var sheetEl = null;
+
+    var RING_NS = 'http://www.w3.org/2000/svg';
+    var RAD = 88, CIRC = 2 * Math.PI * RAD;
+    var svg = document.createElementNS(RING_NS, 'svg');
+    svg.setAttribute('class', 'ft-ring');
+    svg.setAttribute('viewBox', '0 0 200 200');
+    svg.setAttribute('aria-hidden', 'true');
+    var bgC = document.createElementNS(RING_NS, 'circle');
+    bgC.setAttribute('class', 'ft-ring-bg');
+    bgC.setAttribute('cx', '100'); bgC.setAttribute('cy', '100'); bgC.setAttribute('r', String(RAD));
+    var fgC = document.createElementNS(RING_NS, 'circle');
+    fgC.setAttribute('class', 'ft-ring-fg');
+    fgC.setAttribute('cx', '100'); fgC.setAttribute('cy', '100'); fgC.setAttribute('r', String(RAD));
+    fgC.setAttribute('stroke-dasharray', CIRC.toFixed(2));
+    fgC.setAttribute('stroke-dashoffset', CIRC.toFixed(2));
+    fgC.setAttribute('data-testid', 'ft-ring-fg');
+    svg.appendChild(bgC);
+    svg.appendChild(fgC);
+
+    var timeEl = h('div', { class: 'ft-time', attrs: { 'data-testid': 'ft-time', role: 'timer', 'aria-label': '남은 시간' }, text: C.formatTimer(totalMs) });
+    var statusEl = h('div', { class: 'ft-status', attrs: { 'data-testid': 'ft-status' } });
+    var titleEl = h('div', { class: 'ft-title', attrs: { id: 'ft-title', 'data-testid': 'ft-item-name' }, text: item.name });
+    var subEl = h('div', { class: 'ft-sub', attrs: { 'data-testid': 'ft-sub' }, text: '집중 타이머 · ' + mins + '분' });
+    var startBtn = h('button', {
+      class: 'ft-btn primary',
+      attrs: { type: 'button', 'data-testid': 'ft-start', 'data-role': 'ft-start', 'aria-pressed': 'false' },
+      text: '▶ 시작',
+      on: { click: function () { toggleStart(); } }
+    });
+    var resetBtn = h('button', { class: 'ft-btn soft', attrs: { type: 'button', 'data-testid': 'ft-reset', 'data-role': 'ft-reset' }, text: '↺ 리셋', on: { click: function () { resetTimer(); } } });
+    var completeBtn = h('button', { class: 'ft-btn soft', attrs: { type: 'button', 'data-testid': 'ft-complete', 'data-role': 'ft-complete' }, text: '지금 완료하기', on: { click: function () { finishTimer(); } } });
+    var closeBtn = h('button', { class: 'ft-btn ft-close', attrs: { type: 'button', 'data-testid': 'ft-close', 'data-role': 'ft-close' }, text: '닫기', on: { click: function () { closeSheet(); } } });
+
+    function stopInterval() {
+      if (s.interval) { clearInterval(s.interval); s.interval = null; }
+    }
+    function paint() {
+      timeEl.textContent = C.formatTimer(remaining);
+      var ratio = C.timerProgress(remaining, totalMs);
+      fgC.setAttribute('stroke-dashoffset', (CIRC * (1 - ratio)).toFixed(2));
+    }
+    function syncUi() {
+      if (!sheetEl) return;
+      var stName = finished ? 'finished' : (running ? 'running' : (remaining < totalMs ? 'paused' : 'ready'));
+      sheetEl.setAttribute('data-state', stName);
+      sheetEl.classList.toggle('finished', finished);
+      if (finished) {
+        statusEl.textContent = '🎉 완료! 오늘 할 일에 체크했어요';
+      } else {
+        startBtn.textContent = running ? '⏸ 일시정지' : '▶ 시작';
+        startBtn.setAttribute('aria-pressed', running ? 'true' : 'false');
+        statusEl.textContent = running ? '집중하는 중이에요…' : (remaining < totalMs ? '잠깐 멈췄어요' : '시작을 눌러 주세요');
+      }
+    }
+    function tick() {
+      if (!running || finished) return;
+      /* 목표 시각(Date.now)과의 차이로 계산 — 탭 전환·절전 뒤에도 정확하다 */
+      remaining = endsAt - Date.now();
+      if (remaining <= 0) { remaining = 0; paint(); finishTimer(); return; }
+      paint();
+    }
+    function toggleStart() {
+      if (finished) return;
+      if (running) {
+        running = false;
+        remaining = Math.max(0, endsAt - Date.now());
+        stopInterval();
+        paint(); syncUi();
+        return;
+      }
+      if (remaining <= 0) remaining = totalMs;
+      running = true;
+      endsAt = Date.now() + remaining;
+      stopInterval();
+      s.interval = setInterval(tick, 100);
+      paint(); syncUi();
+    }
+    function resetTimer() {
+      if (finished) return;
+      stopInterval();
+      running = false;
+      remaining = totalMs;
+      paint(); syncUi();
+    }
+    function finishTimer() {
+      if (finished) return;
+      stopInterval();
+      running = false;
+      finished = true;
+      remaining = 0;
+      paint(); syncUi();
+      completeTimerItem(child, item, tk);
+    }
+
+    var ov = openSheet(function (sheet) {
+      sheetEl = sheet;
+      sheet.classList.add('kid-sheet', 'timer-sheet');
+      sheet.setAttribute('data-testid', 'focus-timer');
+      sheet.setAttribute('data-role', 'focus-timer');
+      sheet.setAttribute('data-item-id', item.id);
+      sheet.setAttribute('aria-labelledby', 'ft-title');
+      sheet.appendChild(h('div', { class: 'ft-head' },
+        h('div', { class: 'ft-titles' }, titleEl, subEl),
+        h('button', { class: 'icon-btn plain ft-x', attrs: { type: 'button', 'aria-label': '닫기', 'data-testid': 'ft-x' }, on: { click: function () { closeSheet(); } } }, ic('x', 20))
+      ));
+      sheet.appendChild(h('div', { class: 'ft-ring-wrap' },
+        svg,
+        h('div', { class: 'ft-ring-center' }, timeEl, statusEl)
+      ));
+      sheet.appendChild(h('div', { class: 'ft-controls' },
+        startBtn,
+        h('div', { class: 'ft-duo' }, resetBtn, completeBtn)
+      ));
+      sheet.appendChild(closeBtn);
+      paint();
+      syncUi();
+    });
+    ov.overlay.classList.add('timer-overlay', 't-' + tk);
+    sheetCloseHook = function () {
+      stopInterval();
+      if (ftState === s) ftState = null;
+    };
+  }
+
   /* ---------- modals: item ---------- */
   function openItemModal(child, item) {
     var isNew = !item;
@@ -3743,6 +3986,41 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var wdDays = h('div', { class: 'chips' });
     var wdHint = h('div', { class: 'fhint' });
     var unitChips = h('div', { class: 'chips' });
+
+    /* 집중 타이머(선택): 0/비움 = 사용 안 함, 1~300분 */
+    var timerMin = isNew ? 0 : C.timerMinutesOf(item);
+    var timerIn = h('input', { class: 'inp', value: String(timerMin), attrs: { type: 'number', inputmode: 'numeric', min: '0', max: '300', step: '1', placeholder: '0', 'aria-label': '타이머(분)' } });
+    var timerChips = h('div', { class: 'chips', attrs: { 'data-testid': 'item-timer-presets' } });
+    var TIMER_PRESETS = [0, 10, 20, 30, 45, 60];
+    function timerValue() {
+      var v = timerIn.value.trim();
+      if (v === '') return 0;
+      var n = Number(v);
+      return (isFinite(n) && n > 0) ? Math.floor(n) : 0;
+    }
+    function paintTimerChips() {
+      var cur = timerValue();
+      for (var ci = 0; ci < timerChips.children.length; ci++) {
+        var cb = timerChips.children[ci];
+        var on = Number(cb.getAttribute('data-timer-preset')) === cur;
+        cb.classList.toggle('on', on);
+        cb.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    TIMER_PRESETS.forEach(function (p) {
+      timerChips.appendChild(h('button', {
+        class: 'chip',
+        attrs: { type: 'button', 'data-timer-preset': String(p), 'aria-pressed': 'false' },
+        text: p === 0 ? '없음' : p + '분',
+        on: { click: function () { timerIn.value = String(p); paintTimerChips(); } }
+      }));
+    });
+    timerIn.addEventListener('input', paintTimerChips);
+    var timerBox = h('div', { class: 'form-box', attrs: { 'data-testid': 'item-timer-box' } },
+      h('div', { class: 'flabel', text: '집중 타이머 (선택)' }),
+      timerChips,
+      field('타이머(분)', withUnit(timerIn, '분'), '설정하면 아이 화면 카드에 ⏱ 버튼이 생겨요. 시간이 다 되면 자동으로 오늘 완료로 체크돼요. 0이면 타이머를 쓰지 않아요.')
+    );
 
     function paintReq() {
       while (reqBox.firstChild) reqBox.removeChild(reqBox.firstChild);
@@ -3823,14 +4101,30 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       errEl.textContent = '';
       var name = nameIn.value.trim();
       if (!name) { errEl.textContent = '이름을 입력해 주세요.'; nameIn.focus(); return; }
+      var timerRaw = timerIn.value.trim();
+      var timerVal = 0;
+      if (timerRaw !== '') {
+        var tvn = Number(timerRaw);
+        if (!isFinite(tvn) || tvn < 0 || tvn > 300 || Math.floor(tvn) !== tvn) {
+          errEl.textContent = '타이머는 0~300 사이의 정수(분)로 입력해 주세요.'; timerIn.focus(); return;
+        }
+        timerVal = tvn;
+      }
+      function applyTimer(it) {
+        if (timerVal > 0) it.timer_minutes = timerVal;
+        else delete it.timer_minutes;
+      }
       if (type === 'repeat') {
         var wd = C.normalizeWeekdays(weekdays);
         if (isNew) {
-          db.items.push({ id: uid('it'), child_id: child.id, name: name, type: 'repeat', required: isReq, weekdays: wd, active: true, sort_order: nextSortOrder(child.id) });
+          var newRep = { id: uid('it'), child_id: child.id, name: name, type: 'repeat', required: isReq, weekdays: wd, active: true, sort_order: nextSortOrder(child.id) };
+          applyTimer(newRep);
+          db.items.push(newRep);
         } else {
           item.name = name;
           item.required = isReq;
           item.weekdays = wd;
+          applyTimer(item);
           delete item.points;
         }
       } else {
@@ -3843,12 +4137,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           totalNum = n;
         }
         if (isNew) {
-          db.items.push({ id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) });
+          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) };
+          applyTimer(newProg);
+          db.items.push(newProg);
         } else {
           item.name = name;
           item.required = isReq;
           item.unit = u;
           item.total_amount = totalNum;
+          applyTimer(item);
           delete item.points;
         }
       }
@@ -3866,6 +4163,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         isNew ? h('div', { class: 'form-box' }, h('div', { class: 'flabel', text: '유형' }), typeBox) : h('div', { class: 'fhint', text: type === 'repeat' ? '반복형 항목이에요.' : '진도형 항목이에요.' }),
         repeatBox,
         progressBox,
+        timerBox,
         errEl,
         isNew ? null : h('div', { class: 'btn-row' },
           h('button', {
@@ -3891,6 +4189,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       paintBoxes();
       paintWd();
       repaintUnit();
+      paintTimerChips();
       setTimeout(function () { try { nameIn.focus(); } catch (e) { /* ignore */ } }, 30);
     });
   }
