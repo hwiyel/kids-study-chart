@@ -341,6 +341,16 @@
   .child-note{font-size:13px;color:var(--quiet)}
   .child-stars{margin-left:auto;font-size:13px;font-weight:800;color:var(--text);background:var(--fill);border-radius:999px;padding:3px 10px;flex:none;white-space:nowrap}
   .child-count{font-size:13px;color:var(--quiet);font-weight:600;flex:none;white-space:nowrap}
+  /* 부모 전용 추가 칭찬 포인트(+1) 바 */
+  .praise-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--fill);border-radius:14px;padding:8px 10px 8px 12px;margin-bottom:10px;min-width:0}
+  .praise-info{display:flex;flex-direction:column;gap:1px;flex:1 1 104px;min-width:0}
+  .praise-label{font-size:13px;font-weight:800;color:var(--text);white-space:nowrap}
+  .praise-sum{font-size:12px;font-weight:600;color:var(--quiet);white-space:nowrap}
+  .praise-acts{display:flex;gap:6px;flex:none;margin-left:auto}
+  .praise-acts .btn{background:var(--card);padding:0 12px}
+  .praise-acts .btn.primary{background:var(--key);color:var(--on-key)}
+  .praise-acts .btn:disabled{opacity:.35;cursor:default}
+  .praise-acts .btn:disabled:active{transform:none}
   .item-list{display:flex;flex-direction:column;gap:8px}
 
   .ritem{appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:10px 12px;border-radius:14px;background:var(--fill);text-align:left;font-size:15px;font-weight:600;color:var(--text);transition:transform 120ms ease-out}
@@ -1211,7 +1221,8 @@ var StudyCheckCore = (function () {
       rewards: 'sc_rewards',
       reqs: 'sc_reward_reqs',
       family: 'sc_family_goal',
-      sound: 'sc_kid_sound'
+      sound: 'sc_kid_sound',
+      bonus: 'sc_bonus_points'
     };
     function getJSON(key, fb) {
       try {
@@ -1268,6 +1279,9 @@ var StudyCheckCore = (function () {
       if (!family || typeof family !== 'object' || Array.isArray(family)) family = null;
       var sound = null;
       try { sound = storage.getItem(K.sound); } catch (e4) { sound = null; }
+      var bonus = getJSON(K.bonus, []);
+      if (!Array.isArray(bonus)) bonus = [];
+      bonus = bonus.filter(function (b) { return b && typeof b === 'object' && b.child_id && b.date; });
       return {
         children: children,
         items: items,
@@ -1279,7 +1293,8 @@ var StudyCheckCore = (function () {
         rewards: rewards,
         reqs: reqs,
         family: family,
-        sound: sound
+        sound: sound,
+        bonus: bonus
       };
     }
     function saveChildren(v) { setJSON(K.children, v); }
@@ -1299,6 +1314,7 @@ var StudyCheckCore = (function () {
     function saveReqs(v) { setJSON(K.reqs, v); }
     function saveFamily(v) { setJSON(K.family, v); }
     function saveSound(v) { try { storage.setItem(K.sound, v); } catch (e) { /* ignore */ } }
+    function saveBonus(v) { setJSON(K.bonus, v); }
     return {
       seedIfNeeded: seedIfNeeded,
       loadAll: loadAll,
@@ -1312,6 +1328,7 @@ var StudyCheckCore = (function () {
       saveReqs: saveReqs,
       saveFamily: saveFamily,
       saveSound: saveSound,
+      saveBonus: saveBonus,
       keys: K
     };
   }
@@ -1344,7 +1361,8 @@ var StudyCheckCore = (function () {
         themes: data.themes || {},
         rewards: data.rewards || [],
         reward_requests: data.reqs || [],
-        family_goal: data.family || null
+        family_goal: data.family || null,
+        bonus_points: data.bonus || []
       }
     };
   }
@@ -1477,22 +1495,39 @@ var StudyCheckRewards = (function () {
     });
     return dates;
   }
-  /* 하루 필수 항목을 모두 완료한 날마다 +10점 적립 */
-  function earnedFor(records, items, childId) {
+  /* ── 부모 전용 추가 칭찬 포인트(+1) ──
+     bonusPoints: [{ id, child_id, date: 'YYYY-MM-DD', delta: +1, created_at }] 배열.
+     아이별 합계가 earned(누적 별)·todayEarned(오늘 별)에 더해지고, spent로 차감돼 보유 별이 된다. */
+  function bonusTotal(bonusPoints, childId) {
+    var sum = 0;
+    (bonusPoints || []).forEach(function (b) {
+      if (b && b.child_id === childId) sum += (Number(b.delta) || 0);
+    });
+    return Math.max(0, sum);
+  }
+  function bonusOn(bonusPoints, childId, date) {
+    var sum = 0;
+    (bonusPoints || []).forEach(function (b) {
+      if (b && b.child_id === childId && b.date === date) sum += (Number(b.delta) || 0);
+    });
+    return Math.max(0, sum);
+  }
+  /* 하루 필수 항목을 모두 완료한 날마다 +10점 적립 (부모가 준 추가 칭찬 포인트를 함께 더한다) */
+  function earnedFor(records, items, childId, bonusPoints) {
     var sum = 0;
     uniqueDatesForChild(records, childId).forEach(function (d) {
       if (isDayRequiredDone(records, items, childId, d)) sum += DAILY_REQUIRED_POINTS;
     });
-    return sum;
+    return sum + bonusTotal(bonusPoints, childId);
   }
-  function todayEarned(records, items, childId, date) {
-    return isDayRequiredDone(records, items, childId, date) ? DAILY_REQUIRED_POINTS : 0;
+  function todayEarned(records, items, childId, date, bonusPoints) {
+    return (isDayRequiredDone(records, items, childId, date) ? DAILY_REQUIRED_POINTS : 0) + bonusOn(bonusPoints, childId, date);
   }
   /* 가족 공동 목표 — 각 아이가 모은 점수의 합 */
-  function familyEarned(records, items) {
+  function familyEarned(records, items, bonusPoints) {
     var seen = {}, sum = 0;
     (items || []).forEach(function (it) {
-      if (it.child_id && !seen[it.child_id]) { seen[it.child_id] = true; sum += earnedFor(records, items, it.child_id); }
+      if (it.child_id && !seen[it.child_id]) { seen[it.child_id] = true; sum += earnedFor(records, items, it.child_id, bonusPoints); }
     });
     return sum;
   }
@@ -1546,6 +1581,8 @@ var StudyCheckRewards = (function () {
     isItemDoneOn: isItemDoneOn,
     requiredItemsOn: requiredItemsOn,
     isDayRequiredDone: isDayRequiredDone,
+    bonusTotal: bonusTotal,
+    bonusOn: bonusOn,
     earnedFor: earnedFor,
     todayEarned: todayEarned,
     familyEarned: familyEarned,
@@ -1688,7 +1725,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var d = store.loadAll();
     return {
       children: d.children, items: d.items, goals: d.goals, settings: d.settings, records: d.records,
-      themes: d.themes || {}, rewards: d.rewards || null, reqs: d.reqs || [], family: d.family || null, sound: d.sound
+      themes: d.themes || {}, rewards: d.rewards || null, reqs: d.reqs || [], family: d.family || null, sound: d.sound,
+      bonus: d.bonus || []
     };
   }
 
@@ -2055,6 +2093,38 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     return wrap;
   }
 
+  /* ---------- 부모 전용: 추가 칭찬 포인트(+1) 바 (아이 화면에는 그리지 않는다) ---------- */
+  function renderPraiseBar(child, date) {
+    var todayBonus = R.bonusOn(db.bonus, child.id, date);
+    var totalBonus = R.bonusTotal(db.bonus, child.id);
+    var undoBtn = h('button', {
+      class: 'btn small praise-undo',
+      disabled: todayBonus <= 0,
+      attrs: { type: 'button', 'data-role': 'praise-undo', 'data-child': child.id, 'data-testid': 'praise-undo-' + child.id, 'aria-label': child.name + ' 오늘 칭찬 별 1개 되돌리기' },
+      on: { click: function () {
+        if (!undoPraisePoint(child.id, date)) { toast('오늘 되돌릴 칭찬 별이 없어요'); return; }
+        toast(child.name + '의 오늘 칭찬 별 1개를 되돌렸어요');
+        render();
+      } }
+    }, '−1');
+    var addBtn = h('button', {
+      class: 'btn small primary praise-add',
+      attrs: { type: 'button', 'data-role': 'praise-add', 'data-child': child.id, 'data-testid': 'praise-add-' + child.id, 'aria-label': child.name + '에게 칭찬 별 +1' },
+      on: { click: function () {
+        addPraisePoint(child.id, date);
+        toast('⭐ ' + child.name + '에게 칭찬 별 +1!');
+        render();
+      } }
+    }, '+1 칭찬');
+    return h('div', { class: 'praise-bar', attrs: { 'data-role': 'praise-bar', 'data-child': child.id, 'data-testid': 'praise-bar-' + child.id } },
+      h('div', { class: 'praise-info' },
+        h('span', { class: 'praise-label' }, h('span', { attrs: { 'aria-hidden': 'true' }, text: '🌟 ' }), '칭찬 별'),
+        h('span', { class: 'praise-sum', attrs: { 'data-role': 'praise-sum', 'data-testid': 'praise-sum-' + child.id }, text: '오늘 +' + todayBonus + ' · 누적 +' + totalBonus })
+      ),
+      h('div', { class: 'praise-acts' }, undoBtn, addBtn)
+    );
+  }
+
   function renderTodayChild(child, date) {
     var baseItems = applicableItems(child, date, false);
     var all = applicableItems(child, date, state.showOffDay);
@@ -2075,6 +2145,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       h('span', { class: 'child-stars', attrs: { 'data-role': 'child-stars', 'data-child': child.id }, text: '⭐ ' + st.balance }),
       h('span', { class: 'child-count', text: doneCount + '/' + baseItems.length + ' 완료' })
     ));
+    card.appendChild(renderPraiseBar(child, date));
     var list = h('div', { class: 'item-list' });
     if (!all.length) list.appendChild(h('div', { class: 'empty', text: '오늘 할 일이 없어요. 관리 탭에서 항목을 추가하거나 켤 수 있어요.' }));
     all.forEach(function (it) {
@@ -2817,6 +2888,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         db.goals = (db.goals || []).filter(function (g) { return !itemIds[g.item_id]; });
         db.records = (db.records || []).filter(function (r) { return r.child_id !== child.id; });
         db.reqs = (db.reqs || []).filter(function (q) { return q.child_id !== child.id; });
+        db.bonus = (db.bonus || []).filter(function (b) { return b.child_id !== child.id; });
         if (db.themes && db.themes[child.id]) {
           delete db.themes[child.id];
           store.saveThemes(db.themes);
@@ -2825,6 +2897,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         store.saveItems(db.items);
         store.saveGoals(db.goals);
         store.saveReqs(db.reqs);
+        store.saveBonus(db.bonus);
         persistAllRecords();
         if (state.childId === child.id) { state.childId = ''; writeSession('sc_child_id', ''); }
         toast('「' + child.name + '」을(를) 삭제했어요');
@@ -2957,10 +3030,31 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
   }
   function childStats(childId) {
-    var earned = R.earnedFor(db.records, db.items, childId);
+    var earned = R.earnedFor(db.records, db.items, childId, db.bonus);
     var spent = R.spentFor(db.reqs, childId);
     var pending = R.pendingCostFor(db.reqs, childId);
     return { earned: earned, spent: spent, pending: pending, balance: R.balanceOf(earned, spent), spendable: R.spendableOf(earned, spent, pending) };
+  }
+  /* ── 부모 전용 추가 칭찬 포인트(+1) — 오늘 날짜와 함께 sc_bonus_points에 남는다 ── */
+  function bonusEntries() { return Array.isArray(db.bonus) ? db.bonus : []; }
+  function addPraisePoint(childId, date) {
+    var entry = { id: uid('bp'), child_id: childId, date: date, delta: 1, created_at: nowISO() };
+    db.bonus = bonusEntries().concat([entry]);
+    store.saveBonus(db.bonus);
+    return entry;
+  }
+  function undoPraisePoint(childId, date) {
+    var list = bonusEntries().slice();
+    var idx = -1;
+    for (var i = list.length - 1; i >= 0; i--) {
+      var b = list[i];
+      if (b && b.child_id === childId && b.date === date && (Number(b.delta) || 0) > 0) { idx = i; break; }
+    }
+    if (idx < 0) return false;
+    list.splice(idx, 1);
+    db.bonus = list;
+    store.saveBonus(db.bonus);
+    return true;
   }
   function whenText(iso) {
     var t = Date.parse(iso);
@@ -3143,7 +3237,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function renderManageFamilyGoal() {
     var f = familyGoal();
     var fgOn = isFamilyGoalOn();
-    var total = R.familyEarned(db.records, db.items);
+    var total = R.familyEarned(db.records, db.items, db.bonus);
     var pct = Math.max(0, Math.min(100, Math.round(total / f.target * 100)));
     var card = h('section', { class: 'card', attrs: { 'data-testid': 'manage-family-goal' } });
     card.appendChild(h('div', { class: 'card-title-row' },
@@ -3632,11 +3726,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var total = items.length;
     var st = childStats(child.id);
     var streak = R.streak(db.records, child.id, date, db.items);
-    var todayStars = R.todayEarned(db.records, db.items, child.id, date);
+    var todayStars = R.todayEarned(db.records, db.items, child.id, date, db.bonus);
     var lv = R.levelInfo(st.earned);
     var lvTitle = T.levelTitles[Math.min(lv.idx, T.levelTitles.length - 1)];
     var fam = familyGoal();
-    var famTotal = R.familyEarned(db.records, db.items);
+    var famTotal = R.familyEarned(db.records, db.items, db.bonus);
     var famPct = Math.max(0, Math.min(100, Math.round(famTotal / fam.target * 100)));
     var pctDone = total ? Math.round(doneCount / total * 100) : 0;
 
