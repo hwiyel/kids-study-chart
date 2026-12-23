@@ -983,8 +983,14 @@ var StudyCheckCore = (function () {
     if (out.length === 7) return [];
     return out;
   }
+  /* 요일 선택이 적용되는 항목: 반복형 전체 + 필수(required !== false) 진도형. 선택 진도형은 기존처럼 매일 적용된다. */
+  function usesWeekdays(item) {
+    if (!item) return false;
+    if (item.type === 'repeat') return true;
+    return item.type === 'progress' && item.required !== false;
+  }
   function isOffDay(item, date) {
-    if (!item || item.type !== 'repeat') return false;
+    if (!usesWeekdays(item)) return false;
     var wd = normalizeWeekdays(item.weekdays);
     return wd.length > 0 && wd.indexOf(dow(date)) === -1;
   }
@@ -1112,8 +1118,10 @@ var StudyCheckCore = (function () {
   function daysBetween(a, b) {
     return Math.round((dateUTC(b).getTime() - dateUTC(a).getTime()) / 86400000);
   }
-  /* 오늘 목표: 기록에 부모가 직접 지정한 daily_target_to → 없으면 주간 목표를 남은 날로 균등 분배 */
-  function dailyTargetFor(records, goals, itemId, date, weekStartDay) {
+  /* 오늘 목표: 기록에 부모가 직접 지정한 daily_target_to → 없으면 주간 목표를 남은 날로 균등 분배.
+     item을 넘기면 요일 선택 항목은 '남은 활성 요일' 기준으로 분배하고, 오늘이 비활성 요일이면 source:'off'·value:null 로 돌려준다.
+     item을 생략하면(기존 호출) 주 끝까지 매일 남은 날 기준으로 계산한다. */
+  function dailyTargetFor(records, goals, itemId, date, weekStartDay, item) {
     var g = goalForDate(goals, itemId, date, weekStartDay);
     var rec = null;
     for (var i = 0; i < records.length; i++) {
@@ -1125,6 +1133,7 @@ var StudyCheckCore = (function () {
       var mv = Number(rec.daily_target_to);
       if (isFinite(mv) && mv >= 0) manual = mv;
     }
+    var off = !!(item && isOffDay(item, date));
     var autoValue = null, base = null, remDays = null;
     if (g) {
       var t = Number(g.target_to);
@@ -1135,15 +1144,23 @@ var StudyCheckCore = (function () {
         var ws = weekStartOf(date, weekStartDay == null ? 1 : Number(weekStartDay));
         var we = addDays(ws, 6);
         var dd = daysBetween(date, we);
-        remDays = dd >= 0 ? dd + 1 : 1;
-        autoValue = (base >= t) ? t : Math.min(t, base + Math.ceil((t - base) / remDays));
+        if (item) {
+          var rem = 0;
+          for (var k = 0; k <= (dd >= 0 ? dd : 0); k++) {
+            if (!isOffDay(item, addDays(date, k))) rem++;
+          }
+          remDays = rem;
+        } else {
+          remDays = dd >= 0 ? dd + 1 : 1;
+        }
+        if (!off && remDays > 0) autoValue = (base >= t) ? t : Math.min(t, base + Math.ceil((t - base) / remDays));
       }
     }
     return {
-      value: manual !== null ? manual : autoValue,
-      source: manual !== null ? 'manual' : (autoValue !== null ? 'auto' : 'none'),
+      value: off ? null : (manual !== null ? manual : autoValue),
+      source: off ? 'off' : (manual !== null ? 'manual' : (autoValue !== null ? 'auto' : 'none')),
       manualValue: manual,
-      autoValue: autoValue,
+      autoValue: off ? null : autoValue,
       goal: g,
       base: base,
       remDays: remDays
@@ -1413,6 +1430,7 @@ var StudyCheckCore = (function () {
     fmtDayLabel: fmtDayLabel,
     fmtWeekRange: fmtWeekRange,
     normalizeWeekdays: normalizeWeekdays,
+    usesWeekdays: usesWeekdays,
     isOffDay: isOffDay,
     appliesOn: appliesOn, isScheduledDay: isScheduledDay,
     weekdayText: weekdayText,
@@ -1469,8 +1487,8 @@ var StudyCheckRewards = (function () {
     return (items || []).filter(function (it) {
       if (it.child_id !== childId || it.active === false) return false;
       if (!isRequiredItem(it)) return false;
-      if (it.type === 'repeat') return StudyCheckCore.appliesOn(it, date);
-      return true;
+      /* 반복형과 필수 진도형은 고른 요일에만 활성 필수 항목으로 센다 (선택 진도형은 요일 구분 없음) */
+      return StudyCheckCore.appliesOn(it, date);
     });
   }
   /* 해당 날짜의 활성 필수 항목을 전부 완료했는지 */
@@ -2050,7 +2068,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function applicableItems(child, date, includeOffDay) {
     return C.itemsForChild(db.items, child.id).filter(function (it) {
       if (!it.active) return false;
-      if (it.type === 'progress') return true;
       if (C.isOffDay(it, date)) return !!includeOffDay;
       return true;
     });
@@ -2168,6 +2185,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
   function renderTodayProgress(child, item, date) {
     var unit = item.unit || '쪽';
+    var off = C.isOffDay(item, date);
     var rec = C.findRecord(db.records, date, child.id, item.id);
     var val = (rec && rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '') ? rec.progress_to : '';
     var amount = C.dayAmount(db.records, db.goals, item.id, date, weekStartDay());
@@ -2217,39 +2235,45 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var w = rate === null ? 0 : Math.max(0, Math.min(100, rate));
       btnKids.push(h('span', { class: 'bar' + (rate !== null && rate >= 100 ? ' full' : '') }, h('i', { style: { width: w + '%' } })));
     }
-    var block = h('div', { class: 'pblock', attrs: { 'data-item-id': item.id, 'data-kind': 'progress' } });
+    var block = h('div', { class: 'pblock' + (off ? ' offday' : ''), attrs: { 'data-item-id': item.id, 'data-kind': 'progress' } });
     block.appendChild(h('div', { class: 'prow1' },
       h('span', { class: 'pname', text: item.name }),
+      off ? h('span', { class: 'isub', attrs: { 'data-role': 'off-day' }, text: '오늘 요일 아님' }) : null,
       h('div', { class: 'pinput' }, num, h('span', { class: 'punit', text: unit }))
     ));
 
-    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay());
+    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
     var manualTarget = target.manualValue;
     var autoVal = target.autoValue;
-    var targetIn = h('input', {
-      class: 'pnum pdnum',
-      value: manualTarget !== null ? String(manualTarget) : '',
-      attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: autoVal !== null ? String(autoVal) : '—', 'aria-label': item.name + ' 오늘 목표 도달 지점 (' + unit + ')', 'data-item-id': item.id, 'data-role': 'today-target' },
-      on: {
-        change: function () {
-          var parsed = parseProgressInput(targetIn.value);
-          if (parsed === null) { setDailyTarget(date, child.id, item, null); render(); return; }
-          if (isNaN(parsed)) { toast('0 이상의 숫자로 입력해 주세요'); targetIn.value = manualTarget !== null ? String(manualTarget) : ''; return; }
-          setDailyTarget(date, child.id, item, parsed);
-          render();
-        },
-        keydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); targetIn.blur(); } }
-      }
-    });
-    var dailyHint;
-    if (manualTarget !== null) dailyHint = '아이 화면에 [' + manualTarget + unit + '까지]로 보여요 · 비우면 자동';
-    else if (autoVal !== null) dailyHint = '자동 계산 · 아이 화면에 [' + autoVal + unit + '까지]로 보여요';
-    else dailyHint = '이번 주 목표를 정하면 자동으로 계산돼요';
-    block.appendChild(h('div', { class: 'prow-daily' },
-      h('span', { class: 'daily-label', text: '오늘 목표' }),
-      h('div', { class: 'pinput' }, targetIn, h('span', { class: 'punit', text: unit + '까지' }))
-    ));
-    block.appendChild(h('div', { class: 'daily-hint', attrs: { 'data-role': 'daily-hint' }, text: dailyHint }));
+    if (off) {
+      /* 비활성 요일: 오늘 목표 입력 없이 어떤 요일에 하는지만 알려 준다 */
+      block.appendChild(h('div', { class: 'daily-hint', attrs: { 'data-role': 'daily-hint' }, text: '오늘은 이 항목 요일이 아니에요 (' + C.weekdayText(item.weekdays) + ' 요일에 해요)' }));
+    } else {
+      var targetIn = h('input', {
+        class: 'pnum pdnum',
+        value: manualTarget !== null ? String(manualTarget) : '',
+        attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: autoVal !== null ? String(autoVal) : '—', 'aria-label': item.name + ' 오늘 목표 도달 지점 (' + unit + ')', 'data-item-id': item.id, 'data-role': 'today-target' },
+        on: {
+          change: function () {
+            var parsed = parseProgressInput(targetIn.value);
+            if (parsed === null) { setDailyTarget(date, child.id, item, null); render(); return; }
+            if (isNaN(parsed)) { toast('0 이상의 숫자로 입력해 주세요'); targetIn.value = manualTarget !== null ? String(manualTarget) : ''; return; }
+            setDailyTarget(date, child.id, item, parsed);
+            render();
+          },
+          keydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); targetIn.blur(); } }
+        }
+      });
+      var dailyHint;
+      if (manualTarget !== null) dailyHint = '아이 화면에 [' + manualTarget + unit + '까지]로 보여요 · 비우면 자동';
+      else if (autoVal !== null) dailyHint = '자동 계산 · 아이 화면에 [' + autoVal + unit + '까지]로 보여요';
+      else dailyHint = '이번 주 목표를 정하면 자동으로 계산돼요';
+      block.appendChild(h('div', { class: 'prow-daily' },
+        h('span', { class: 'daily-label', text: '오늘 목표' }),
+        h('div', { class: 'pinput' }, targetIn, h('span', { class: 'punit', text: unit + '까지' }))
+      ));
+      block.appendChild(h('div', { class: 'daily-hint', attrs: { 'data-role': 'daily-hint' }, text: dailyHint }));
+    }
 
     block.appendChild(h('button', {
       class: 'goalbtn',
@@ -2320,6 +2344,16 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     return card;
   }
 
+  /* 항목 유형 캐션: 반복형은 요일, 진도형은 '진도형' (+ 필수면서 요일을 고른 진도형은 요일 병기) */
+  function itemKindCaption(item) {
+    if (item.type !== 'progress') return C.weekdayText(item.weekdays);
+    if (R.isRequiredItem(item)) {
+      var w = C.weekdayText(item.weekdays);
+      return w === '매일' ? '진도형' : '진도형 · ' + w;
+    }
+    return '진도형';
+  }
+
   function renderWeekItem(child, item, ws, days) {
     var open = isWeeklyOpen(item.id);
     var isProg = item.type === 'progress';
@@ -2348,7 +2382,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       on: { click: function () { state.openWeekly[item.id] = !open; render(); } }
     },
       h('span', { class: 'acc-name', text: item.name }),
-      h('span', { class: 'acc-type', text: isProg ? '진도형' : C.weekdayText(item.weekdays) }),
+      h('span', { class: 'acc-type', text: itemKindCaption(item) }),
       h('span', { class: 'acc-sum', text: summaryText }),
       h('span', { class: 'acc-chev' }, ic(open ? 'chevron-up' : 'chevron-down', 18))
     );
@@ -2384,6 +2418,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           if (r2 && r2.status === 'done' && (r2.progress_to === null || r2.progress_to === undefined || r2.progress_to === '')) {
             cell.appendChild(h('span', { class: 'dv done' }, ic('check', 18)));
             cell.appendChild(h('span', { class: 'ds', text: '체크' }));
+          } else if (C.isOffDay(item, d)) {
+            cell.appendChild(h('span', { class: 'dv off', text: '–' }));
+            cell.appendChild(h('span', { class: 'ds', text: '요일 외' }));
           } else {
             cell.appendChild(h('span', { class: 'dv off', text: '–' }));
           }
@@ -2567,6 +2604,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (amount !== null) flags.push('이날 ' + (amount > 0 ? '+' : '') + amount + unit);
     if (rec && rec.status === 'done' && !hasVal) flags.push('아이 체크 완료 · 숫자 전');
     if (!item.active) flags.push('꺼진 항목');
+    if (C.isOffDay(item, date)) flags.push('요일 외');
     if (rec && rec.item_name_snapshot && rec.item_name_snapshot !== item.name) flags.push('지금 이름 ' + item.name);
     var num = h('input', {
       class: 'pnum day-pnum',
@@ -2655,9 +2693,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function renderManageItem(child, item, idx, total) {
     var reqLabel = R.isRequiredItem(item) ? '필수' : '선택';
     var timerMin = C.timerMinutesOf(item);
-    var cap = reqLabel + ' · ' + (item.type === 'repeat'
-      ? ('반복형 · ' + C.weekdayText(item.weekdays))
-      : ('진도형 · ' + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : '')));
+    var cap;
+    if (item.type === 'repeat') cap = reqLabel + ' · 반복형 · ' + C.weekdayText(item.weekdays);
+    else {
+      var wdCap = R.isRequiredItem(item) ? C.weekdayText(item.weekdays) : '매일';
+      cap = reqLabel + ' · 진도형' + (wdCap === '매일' ? '' : ' · ' + wdCap) + ' · ' + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : '');
+    }
     var sw = h('button', {
       class: 'switch-wrap small',
       attrs: { type: 'button', role: 'switch', 'aria-checked': item.active ? 'true' : 'false', 'aria-label': item.name + ' 사용 ' + (item.active ? '끄기' : '켜기'), 'data-role': 'toggle-active', 'data-item-id': item.id },
@@ -3848,7 +3889,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var done = C.isProgressDone(rec);
     var hasNumber = !!(rec && rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '');
     var unit = item.unit || '쪽';
-    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay());
+    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
     var goal = target.goal;
     var todayVal = C.progressValueOn(db.records, item.id, date);
     var prevVal = C.prevProgressValue(db.records, item.id, date);
@@ -4075,7 +4116,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
     var reqBox = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': '필수/선택 구분' } });
     var typeBox = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': '항목 유형' } });
-    var repeatBox = h('div', { class: 'form-box' });
+    var wdBox = h('div', { class: 'form-box wd-box', attrs: { 'data-testid': 'item-weekday-box' } });
+    var wdProgHint = h('div', { class: 'fhint', attrs: { 'data-role': 'wd-prog-hint' }, text: '필수 진도형 항목은 고른 요일에만 필수 할 일·오늘 +10점에 들어가요. 아무 요일도 고르지 않으면 매일이에요.' });
+    var wdOptNote = h('div', { class: 'fhint', attrs: { 'data-role': 'wd-opt-note' }, text: '선택 항목은 요일 구분 없이 매일 보여요. 필수로 바꾸면 요일을 고를 수 있어요.' });
     var progressBox = h('div', { class: 'form-box' });
     var wdQuick = h('div', { class: 'chips' });
     var wdDays = h('div', { class: 'chips' });
@@ -4124,7 +4167,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           class: 'seg-btn' + (isReq === t[0] ? ' on' : ''),
           attrs: { type: 'button', 'aria-pressed': isReq === t[0] ? 'true' : 'false', 'data-required': t[0] ? 'true' : 'false' },
           text: t[1],
-          on: { click: function () { isReq = t[0]; paintReq(); } }
+          on: { click: function () { isReq = t[0]; paintReq(); paintBoxes(); } }
         }));
       });
     }
@@ -4141,8 +4184,13 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       });
     }
     function paintBoxes() {
-      repeatBox.hidden = type !== 'repeat';
-      progressBox.hidden = type !== 'progress';
+      var isRep = type === 'repeat';
+      var isProg = type === 'progress';
+      /* 요일 선택 UI: 반복형 전체 + 필수 진도형에서 보인다 (선택 진도형은 매일 규칙 그대로) */
+      wdBox.hidden = !(isRep || (isProg && isReq));
+      wdProgHint.hidden = !(isProg && isReq);
+      wdOptNote.hidden = !(isProg && !isReq);
+      progressBox.hidden = !isProg;
     }
     function paintWd() {
       while (wdQuick.firstChild) wdQuick.removeChild(wdQuick.firstChild);
@@ -4184,10 +4232,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
     unitIn.addEventListener('input', repaintUnit);
 
-    repeatBox.appendChild(h('div', { class: 'flabel', text: '요일' }));
-    repeatBox.appendChild(wdQuick);
-    repeatBox.appendChild(wdDays);
-    repeatBox.appendChild(wdHint);
+    wdBox.appendChild(h('div', { class: 'flabel', text: '요일' }));
+    wdBox.appendChild(wdQuick);
+    wdBox.appendChild(wdDays);
+    wdBox.appendChild(wdHint);
     progressBox.appendChild(field('단위', unitIn));
     progressBox.appendChild(unitChips);
     progressBox.appendChild(field('전체 분량', totalIn, '선택 사항이에요. 비워 두면 전체 누적률은 표시하지 않아요.'));
@@ -4232,12 +4280,13 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           totalNum = n;
         }
         if (isNew) {
-          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) };
+          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, weekdays: C.normalizeWeekdays(weekdays), unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) };
           applyTimer(newProg);
           db.items.push(newProg);
         } else {
           item.name = name;
           item.required = isReq;
+          item.weekdays = C.normalizeWeekdays(weekdays);
           item.unit = u;
           item.total_amount = totalNum;
           applyTimer(item);
@@ -4256,7 +4305,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         field('이름', nameIn),
         h('div', { class: 'form-box' }, h('div', { class: 'flabel', text: '구분' }), reqBox, h('div', { class: 'fhint', text: '그날 필수 항목을 모두 완료하면 레벨 점수 +10점이 채워져요.' })),
         isNew ? h('div', { class: 'form-box' }, h('div', { class: 'flabel', text: '유형' }), typeBox) : h('div', { class: 'fhint', text: type === 'repeat' ? '반복형 항목이에요.' : '진도형 항목이에요.' }),
-        repeatBox,
+        wdBox,
+        wdProgHint,
+        wdOptNote,
         progressBox,
         timerBox,
         errEl,
