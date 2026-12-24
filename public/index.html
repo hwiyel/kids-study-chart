@@ -272,7 +272,7 @@
   /* 제목·강조는 Jua(미니앱 내장 폰트 이름), 본문은 Pretendard */
   .top h1,.child-name,.card-title,.empty-big,.day-date,.weeklabel b,.cal-title,.dp-title,
   .sheet-title,.acc-name,.dp-child-name,.kid-pick-name,.child-greet,.dash-big,.dash-title,
-  .rb-title,.cheer,.kid-shop-txt,.theme-pick,.kid-name,.cp-word,.fg-title{
+  .rb-title,.cheer,.kid-shop-txt,.theme-pick,.kid-name,.fg-title{
     font-family:Jua, Pretendard, system-ui, sans-serif;
     font-weight:400;
     letter-spacing:-.01em;
@@ -690,23 +690,10 @@
 
   .child-view .card{background:var(--k-card);color:var(--k-card-ink);box-shadow:var(--k-shadow-soft)}
   .child-view .empty{color:var(--k-sub)}
-  .cheer{display:flex;align-items:center;justify-content:center;gap:10px;padding:18px 16px;border-radius:22px;background:var(--k-card);color:var(--k-card-ink);font-size:20px;line-height:1.3;text-align:center;box-shadow:var(--k-shadow)}
+  .cheer{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:12px;padding:18px 16px;border-radius:22px;background:var(--k-card);color:var(--k-card-ink);font-size:20px;line-height:1.3;text-align:center;box-shadow:var(--k-shadow)}
   .cheer-emoji{font-size:28px;line-height:1;flex:none}
 
-  /* 축하 팝 + 폭죽 캔버스 */
-  .cheer-pop{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:250;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;padding:14px 22px;border-radius:26px;background:rgba(12,14,30,.82);color:#fff;box-shadow:0 12px 34px rgba(0,0,0,.42);animation:cheerPop 1500ms cubic-bezier(.2,.9,.3,1.15) forwards;max-width:calc(100vw - 32px)}
-  .cheer-pop .cp-word{font-size:clamp(21px, 6.6vw, 30px);line-height:1.15;color:var(--cp-accent,#e3dcc6);text-wrap:balance}
-  .cheer-pop .cp-sub{font-size:13px;font-weight:700;opacity:.94}
-  @keyframes cheerPop{
-    0%{opacity:0;transform:translateX(-50%) scale(.6) translateY(10px)}
-    12%{opacity:1;transform:translateX(-50%) scale(1.06)}
-    22%{transform:translateX(-50%) scale(1)}
-    78%{opacity:1}
-    100%{opacity:0;transform:translateX(-50%) scale(.96) translateY(-10px)}
-  }
-  @media (prefers-reduced-motion: reduce){
-    .cheer-pop{animation:none}
-  }
+  /* 폭죽 캔버스 */
   #fx{position:fixed;left:0;top:0;right:0;bottom:0;width:100%;height:100%;pointer-events:none;z-index:300;display:block}
 
   /* modal / sheet */
@@ -3421,7 +3408,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
             if (!q) return;
             closeSheet();
             toast('🎁 ' + rw.name + ' 보상을 부모님께 요청했어요!');
-            showCheer(child.name + '의 요청 완료!', (rw.emoji || '🎁') + ' ' + rw.name + ' · ⭐' + rw.cost + ' 사용 예정', T);
             confetti(T, 0.8);
             playCheer(tk, 'request');
             render();
@@ -3646,21 +3632,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (fxParts.length) fxRaf = requestAnimationFrame(fxTick);
     else ctx.clearRect(0, 0, fxW, fxH);
   }
-  var cheerEl = null, cheerTimer = null;
-  function showCheer(head, sub, T) {
-    if (cheerEl && cheerEl.parentNode) cheerEl.parentNode.removeChild(cheerEl);
-    if (cheerTimer) clearTimeout(cheerTimer);
-    cheerEl = h('div', { class: 'cheer-pop', attrs: { 'aria-hidden': 'true', 'data-role': 'cheer-pop' } },
-      h('span', { class: 'cp-word', text: head }),
-      sub ? h('span', { class: 'cp-sub', text: sub }) : null
-    );
-    if (T && T.accent) cheerEl.style.setProperty('--cp-accent', T.accent);
-    document.body.appendChild(cheerEl);
-    cheerTimer = setTimeout(function () {
-      if (cheerEl && cheerEl.parentNode) cheerEl.parentNode.removeChild(cheerEl);
-      cheerEl = null;
-    }, 1520);
-  }
   function renderScene(T) {
     var sc = h('div', { class: 'kid-scene', attrs: { 'aria-hidden': 'true' } });
     (T.scene || []).forEach(function (e, i) { sc.appendChild(h('span', { class: 'sc s' + (i + 1), text: e })); });
@@ -3683,20 +3654,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var items = applicableItems(child, date, false);
     var all = items.length > 0 && items.every(function (it) { return R.isItemDoneOn(db.records, child.id, it, date); });
     /* 별은 그날 필수 항목을 전부 완료했을 때 한 번만 +10점.
-       이 체크가 마지막 필수 항목을 채운 경우에만 +10⭐를 표시하고, 선택 항목에는 별 표기를 붙이지 않는다. */
+       이 체크가 마지막 필수 항목을 채운 경우에만 오늘 별에 +10이 붙고, 선택 항목에는 별 표기를 붙이지 않는다. */
     var reqAllDone = R.isRequiredItem(item) && R.isDayRequiredDone(db.records, db.items, child.id, date);
-    var pts = reqAllDone ? R.DAILY_REQUIRED_POINTS : 0;
     /* 축포는 그날의 필수 항목을 모두 채운 순간에 터진다 — 선택 항목이 남아 있어도 터지고,
        이미 필수 100%인 뒤 선택 항목을 더 체크할 때는 다시 터지지 않는다.
-       필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 기존처럼 모두 완료 축하. */
+       필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 기존처럼 모두 완료 축하.
+       화면 가운데 축하 팝업은 띄우지 않고 하단 토스트·완료 배너로 알린다. */
     var hasRequiredToday = items.some(function (it) { return R.isRequiredItem(it); });
     var big = reqAllDone || (all && !hasRequiredToday);
-    var head;
-    if (all) head = T.emoji + ' 오늘 할 일 모두 완료!';
-    else if (reqAllDone) head = T.emoji + ' 오늘 필수 할 일 모두 완료!';
-    else head = T.emoji + ' ' + T.cheers[Math.floor(Math.random() * T.cheers.length)];
-    var sub = item.name + ' 완료' + (pts > 0 ? ' · +' + pts + '⭐' : '');
-    showCheer(head, sub, T);
     confetti(T, big ? 1.7 : 1);
     playCheer(tk, big ? 'all' : 'check');
     toast('와! ' + item.name + ' 다 했어요. 멋져요!');
@@ -3822,6 +3787,18 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     }
     wrap.appendChild(dash);
 
+    /* 축하 배너는 오늘 진행도·레벨 요약 카드 바로 아래, 필수 할 일 섹션 위에 둔다(스크롤 없이 보이게).
+       그날의 필수 항목을 모두 채우면 보여 준다(선택 항목이 남아도).
+       필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 보여 준다. */
+    var reqAllDoneToday = total > 0 && doneCount === total;
+    var allItemsDone = items.length > 0 && allDoneCount === items.length;
+    if (reqAllDoneToday || allItemsDone) {
+      wrap.appendChild(h('div', { class: 'cheer', attrs: { 'data-role': 'all-done', 'data-scope': allItemsDone ? 'all' : 'required' } },
+        h('span', { class: 'cheer-emoji', attrs: { 'aria-hidden': 'true' }, text: T.emoji }),
+        h('span', { text: T.allDone })
+      ));
+    }
+
     if (isRewardShopOn()) {
       wrap.appendChild(h('button', { class: 'kid-shop', attrs: { type: 'button', 'data-testid': 'kid-shop', 'data-role': 'kid-shop' }, on: { click: function () { openRewardShop(child); } } },
         h('span', { class: 'kid-shop-gift', attrs: { 'aria-hidden': 'true' }, text: '🎁' }),
@@ -3896,17 +3873,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       optItems.forEach(function (item) { list.appendChild(makeKidItemEl(item)); });
     }
     wrap.appendChild(list);
-
-    /* 축하 배너도 그날의 필수 항목을 모두 채우면 보여 준다(선택 항목이 남아도).
-       필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 보여 준다. */
-    var reqAllDoneToday = total > 0 && doneCount === total;
-    var allItemsDone = items.length > 0 && allDoneCount === items.length;
-    if (reqAllDoneToday || allItemsDone) {
-      wrap.appendChild(h('div', { class: 'cheer', attrs: { 'data-role': 'all-done', 'data-scope': allItemsDone ? 'all' : 'required' } },
-        h('span', { class: 'cheer-emoji', attrs: { 'aria-hidden': 'true' }, text: T.emoji }),
-        h('span', { text: T.allDone })
-      ));
-    }
     return wrap;
   }
 
@@ -3987,7 +3953,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       childCelebrate(child, item, T);
     } else {
       render();
-      showCheer(T.emoji + ' 타이머 완료!', item.name + ' · ' + C.timerMinutesOf(item) + '분 집중 끝!', T);
       confetti(T, 0.8);
       playCheer(tk, 'check');
       toast('⏱ ' + item.name + ' 타이머가 끝났어요');
