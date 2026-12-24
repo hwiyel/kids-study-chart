@@ -368,11 +368,8 @@
   .pnum::placeholder{color:var(--faint);font-weight:500}
   .pnum:focus{outline:2px solid var(--key);outline-offset:-2px}
   .punit{font-size:13px;color:var(--quiet);font-weight:600;flex:none}
-  .goalbtn{appearance:none;-webkit-appearance:none;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:6px;width:100%;min-height:44px;padding:4px 0 6px;background:none;text-align:left;color:var(--quiet);font-size:13px;font-weight:500}
-  .goalrow{display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;min-width:0}
-  .goalrow b{color:var(--text);font-weight:700}
-  .goalrow .need{color:var(--amber);font-weight:600}
-  .goalrow .sp{margin-left:auto;display:inline-flex;color:var(--faint);flex:none}
+  .todayline{display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;min-width:0;padding:4px 0 2px}
+  .todayline b{color:var(--text);font-weight:700}
   .bar{display:block;height:6px;border-radius:999px;background:var(--track);overflow:hidden;width:100%}
   .bar i{display:block;height:100%;border-radius:999px;background:var(--key);transition:width 200ms ease-out}
   .bar.full i{background:var(--green)}
@@ -428,15 +425,11 @@
   .dcell.today .dv{color:var(--on-key)}
   .dcell.today .dv.off,.dcell.today .dv.empty{color:var(--on-key);opacity:.55}
   .dcell.today .dv.nd{color:var(--on-key)}
-  .goalbox{display:flex;flex-direction:column;gap:8px;align-items:stretch}
-  .gline{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;font-size:13px;color:var(--quiet);line-height:1.5}
-  .gline b{color:var(--text);font-weight:700}
-  .gline.sub{font-size:12px}
-  .gline .grate{font-weight:700;color:var(--quiet)}
-  .gline .grate.full{color:var(--green)}
-  .gline .grate.none{color:var(--amber)}
-  .gline .quiet{color:var(--quiet)}
-  .goal-edit{align-self:flex-start;background:var(--fill)}
+  .wkprog{display:flex;flex-direction:column;gap:8px;align-items:stretch}
+  .wkline{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;font-size:13px;color:var(--quiet);line-height:1.5}
+  .wkline b{color:var(--text);font-weight:700}
+  .wkline.sub{font-size:12px}
+  .wkline .quiet{color:var(--quiet)}
 
   /* calendar */
   .cal-head{display:flex;align-items:center;gap:8px;margin-bottom:2px}
@@ -499,8 +492,6 @@
   .two-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
   @media (min-width:860px){ .two-grid{grid-template-columns:repeat(2,minmax(0,1fr))} }
   .two-grid > *{min-width:0}
-  .grow{display:flex;align-items:center;gap:10px;min-height:54px;padding:3px 0}
-  .grow .dinfo{flex:1;min-width:0}
   .manage-actions{margin-top:12px}
   .manage-kids-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
   .manage-kids-row .btn{background:var(--fill)}
@@ -1057,59 +1048,30 @@ var StudyCheckCore = (function () {
     }
     return found;
   }
-  function goalForWeek(goals, itemId, weekStart) {
-    for (var i = 0; i < goals.length; i++) {
-      if (goals[i].item_id === itemId && goals[i].week_start === weekStart) return goals[i];
-    }
-    return null;
+  /* 하루 분량(daily_step): 진도형 항목마다 하루에 몇 단위(쪽·문제·단원·강·Day)씩 나갈지. 비었거나 1 미만이면 1 */
+  function dailyStepOf(item) {
+    if (!item) return 1;
+    var n = Number(item.daily_step);
+    if (!isFinite(n) || n < 1) return 1;
+    return Math.floor(n);
   }
-  function goalForDate(goals, itemId, date, weekStartDay) {
-    return goalForWeek(goals, itemId, weekStartOf(date, weekStartDay));
-  }
-  /* 목표 시작 지점(start_from)의 기준값: 1 이상이면 그 단위를 포함하므로 바로 앞 단위(s-1)까지가 이미 한 양, 0/비움은 0 */
-  function goalBaseline(startFrom) {
-    if (startFrom === null || startFrom === undefined || startFrom === '') return 0;
-    var s = Number(startFrom);
-    if (!isFinite(s) || s <= 0) return 0;
-    return s - 1;
-  }
-  function dayAmount(records, goals, itemId, date, weekStartDay) {
+  function dayAmount(records, itemId, date) {
     var cur = progressValueOn(records, itemId, date);
     if (cur === null) return null;
     var prev = prevProgressValue(records, itemId, date);
-    var base = 0;
-    if (prev !== null) {
-      base = prev;
-    } else {
-      var g = goalForDate(goals, itemId, date, weekStartDay);
-      if (g) base = goalBaseline(g.start_from);
-    }
-    return cur - base;
-  }
-  function weeklyRate(records, goals, itemId, weekStart, weekStartDay) {
-    var g = goalForWeek(goals, itemId, weekStart);
-    if (!g) return null;
-    var s = Number(g.start_from), t = Number(g.target_to);
-    if (!isFinite(s) || !isFinite(t) || s < 0) return null;
-    var base = goalBaseline(g.start_from);
-    if (t <= base) return null;
-    var latest = weekLatest(records, itemId, weekStart);
-    if (!latest) return null;
-    return (latest.value - base) / (t - base) * 100;
+    return cur - (prev !== null ? prev : 0);
   }
   function isRecordSubstantive(rec) {
     if (!rec) return false;
     if (rec.status === 'done' || rec.status === 'not_done') return true;
     return rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '';
   }
-  function daysBetween(a, b) {
-    return Math.round((dateUTC(b).getTime() - dateUTC(a).getTime()) / 86400000);
-  }
-  /* 오늘 목표: 기록에 부모가 직접 지정한 daily_target_to → 없으면 주간 목표를 남은 날로 균등 분배.
-     item을 넘기면 요일 선택 항목은 '남은 활성 요일' 기준으로 분배하고, 오늘이 비활성 요일이면 source:'off'·value:null 로 돌려준다.
-     item을 생략하면(기존 호출) 주 끝까지 매일 남은 날 기준으로 계산한다. */
-  function dailyTargetFor(records, goals, itemId, date, weekStartDay, item) {
-    var g = goalForDate(goals, itemId, date, weekStartDay);
+  /* 오늘 목표(단순 일일 진도):
+     1) 부모가 그 날 직접 지정한 daily_target_to
+     2) 없으면 가장 최근 과거 기록의 도달 숫자(progress_to) + 하루 분량(daily_step)
+     3) 과거 기록이 없는 첫날은 목표 없음(null) — 부모가 오늘 목표를 직접 넣거나 아이가 숫자를 기록하면 다음 날부터 자동.
+     item을 넘겼을 때 오늘이 그 항목의 비활성 요일이면 source:'off' · value:null. */
+  function dailyTargetFor(records, itemId, date, item) {
     var rec = null;
     for (var i = 0; i < records.length; i++) {
       var r = records[i];
@@ -1121,36 +1083,16 @@ var StudyCheckCore = (function () {
       if (isFinite(mv) && mv >= 0) manual = mv;
     }
     var off = !!(item && isOffDay(item, date));
-    var autoValue = null, base = null, remDays = null;
-    if (g) {
-      var t = Number(g.target_to);
-      if (isFinite(t)) {
-        var prev = prevProgressValue(records, itemId, date);
-        if (prev !== null) base = prev;
-        else base = goalBaseline(g.start_from);
-        var ws = weekStartOf(date, weekStartDay == null ? 1 : Number(weekStartDay));
-        var we = addDays(ws, 6);
-        var dd = daysBetween(date, we);
-        if (item) {
-          var rem = 0;
-          for (var k = 0; k <= (dd >= 0 ? dd : 0); k++) {
-            if (!isOffDay(item, addDays(date, k))) rem++;
-          }
-          remDays = rem;
-        } else {
-          remDays = dd >= 0 ? dd + 1 : 1;
-        }
-        if (!off && remDays > 0) autoValue = (base >= t) ? t : Math.min(t, base + Math.ceil((t - base) / remDays));
-      }
-    }
+    var prev = prevProgressValue(records, itemId, date);
+    var step = dailyStepOf(item);
+    var autoValue = prev !== null ? prev + step : null;
     return {
       value: off ? null : (manual !== null ? manual : autoValue),
       source: off ? 'off' : (manual !== null ? 'manual' : (autoValue !== null ? 'auto' : 'none')),
       manualValue: manual,
       autoValue: off ? null : autoValue,
-      goal: g,
-      base: base,
-      remDays: remDays
+      prevValue: prev,
+      step: step
     };
   }
   function overallRate(records, item) {
@@ -1218,7 +1160,6 @@ var StudyCheckCore = (function () {
       seeded: 'sc_seeded',
       children: 'sc_children',
       items: 'sc_items',
-      goals: 'sc_goals',
       settings: 'sc_settings',
       rec: 'sc_rec_',
       themes: 'sc_themes',
@@ -1242,7 +1183,6 @@ var StudyCheckCore = (function () {
       if (storage.getItem(K.seeded) === '1') return false;
       setJSON(K.children, initialChildren());
       setJSON(K.items, initialItems());
-      setJSON(K.goals, []);
       setJSON(K.settings, initialSettings());
       storage.setItem(K.seeded, '1');
       return true;
@@ -1258,8 +1198,7 @@ var StudyCheckCore = (function () {
       if (!Array.isArray(children)) children = initialChildren();
       var items = getJSON(K.items, initialItems());
       if (!Array.isArray(items)) items = initialItems();
-      var goals = getJSON(K.goals, []);
-      if (!Array.isArray(goals)) goals = [];
+      /* 예전 목표 키(sc_goals) 데이터가 저장소·SQLite에 남아 있어도 더 이상 읽지 않는다(하위 호환: 그냥 무시) */
       var records = [];
       try {
         for (var i = 0; i < storage.length; i++) {
@@ -1289,7 +1228,6 @@ var StudyCheckCore = (function () {
       return {
         children: children,
         items: items,
-        goals: goals,
         settings: settings,
         records: records,
         seeded: storage.getItem(K.seeded) === '1',
@@ -1303,7 +1241,6 @@ var StudyCheckCore = (function () {
     }
     function saveChildren(v) { setJSON(K.children, v); }
     function saveItems(v) { setJSON(K.items, v); }
-    function saveGoals(v) { setJSON(K.goals, v); }
     function saveSettings(v) { setJSON(K.settings, v); }
     function saveRecordsForDate(date, list) {
       var key = K.rec + date;
@@ -1324,7 +1261,6 @@ var StudyCheckCore = (function () {
       loadAll: loadAll,
       saveChildren: saveChildren,
       saveItems: saveItems,
-      saveGoals: saveGoals,
       saveSettings: saveSettings,
       saveRecordsForDate: saveRecordsForDate,
       saveThemes: saveThemes,
@@ -1358,7 +1294,6 @@ var StudyCheckCore = (function () {
       exported_at: exportedAt || new Date().toISOString(),
       children: data.children || [],
       items: data.items || [],
-      weekly_goals: data.goals || [],
       daily_records: sortRecords(data.records || [], data.children, data.items),
       settings: data.settings || {},
       reward_shop: {
@@ -1430,11 +1365,8 @@ var StudyCheckCore = (function () {
     prevProgressValue: prevProgressValue,
     overallLatest: overallLatest,
     weekLatest: weekLatest,
-    goalForWeek: goalForWeek,
-    goalForDate: goalForDate,
-    goalBaseline: goalBaseline,
+    dailyStepOf: dailyStepOf,
     dayAmount: dayAmount,
-    weeklyRate: weeklyRate,
     isRecordSubstantive: isRecordSubstantive,
     dailyTargetFor: dailyTargetFor,
     overallRate: overallRate,
@@ -1721,7 +1653,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function loadDb() {
     var d = store.loadAll();
     return {
-      children: d.children, items: d.items, goals: d.goals, settings: d.settings, records: d.records,
+      children: d.children, items: d.items, settings: d.settings, records: d.records,
       themes: d.themes || {}, rewards: d.rewards || null, reqs: d.reqs || [], family: d.family || null, sound: d.sound,
       bonus: d.bonus || []
     };
@@ -1981,7 +1913,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function childCheckProgress(date, childId, item) {
     var rec = C.findRecord(db.records, date, childId, item.id);
     if (rec && (rec.status === 'done' || (rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== ''))) return rec;
-    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
+    var target = C.dailyTargetFor(db.records, item.id, date, item);
     var auto = autoProgressValue(target);
     if (auto !== null) return upsertRecord(date, childId, item, { status: 'done', progress_to: auto, progress_auto: true });
     return upsertRecord(date, childId, item, { status: 'done', progress_to: null });
@@ -1993,22 +1925,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (hasNumber && rec.progress_auto !== true) return false;
     deleteRecordFor(date, childId, item.id);
     return true;
-  }
-  function setGoal(itemId, weekStart, startFrom, targetTo) {
-    var g = C.goalForWeek(db.goals, itemId, weekStart);
-    var ts = nowISO();
-    if (g) {
-      g.start_from = startFrom; g.target_to = targetTo; g.updated_at = ts;
-    } else {
-      g = { id: uid('goal'), item_id: itemId, week_start: weekStart, start_from: startFrom, target_to: targetTo, created_at: ts, updated_at: ts };
-      db.goals.push(g);
-    }
-    store.saveGoals(db.goals);
-    return g;
-  }
-  function removeGoal(itemId, weekStart) {
-    db.goals = db.goals.filter(function (g) { return !(g.item_id === itemId && g.week_start === weekStart); });
-    store.saveGoals(db.goals);
   }
   function nextSortOrder(childId) {
     var max = -1;
@@ -2191,10 +2107,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var off = C.isOffDay(item, date);
     var rec = C.findRecord(db.records, date, child.id, item.id);
     var val = (rec && rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '') ? rec.progress_to : '';
-    var amount = C.dayAmount(db.records, db.goals, item.id, date, weekStartDay());
-    var goal = C.goalForDate(db.goals, item.id, date, weekStartDay());
-    var rate = C.weeklyRate(db.records, db.goals, item.id, C.weekStartOf(date, weekStartDay()), weekStartDay());
+    var amount = C.dayAmount(db.records, item.id, date);
     var overall = C.overallRate(db.records, item);
+    var target = C.dailyTargetFor(db.records, item.id, date, item);
+    var manualTarget = target.manualValue;
+    var autoVal = target.autoValue;
 
     var num = h('input', {
       class: 'pnum',
@@ -2212,6 +2129,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       }
     });
 
+    /* 오늘 진도 요약: 오늘 한 양 + 하루 분량(단순 일일 진도 모드) */
     var parts = [];
     if (amount !== null) {
       var sign = amount > 0 ? '+' : '';
@@ -2221,23 +2139,20 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     } else {
       parts.push(h('span', { text: '오늘 기록 전' }));
     }
-    if (goal) {
-      var s = Number(goal.start_from), t = Number(goal.target_to);
-      if (rate !== null) parts.push(h('span', null, '이번 주 ', h('b', { text: Math.round(rate) + '%' })));
-      else parts.push(h('span', null, '이번 주 목표 ', h('b', { text: s + ' → ' + t + unit })));
-      parts.push(h('span', { text: '(' + s + ' → ' + t + unit + ')' }));
-    } else {
-      parts.push(h('span', { class: 'need', text: '이번 주 목표 없음 · 목표 정하기' }));
-    }
-    var goalRow = h('div', { class: 'goalrow' });
-    parts.forEach(function (p) { goalRow.appendChild(p); });
-    goalRow.appendChild(h('span', { class: 'sp' }, ic('chevron-right', 16)));
+    parts.push(h('span', null, '하루 ', h('b', { text: target.step + unit })));
+    var summaryRow = h('div', { class: 'todayline', attrs: { 'data-role': 'today-summary' } });
+    parts.forEach(function (p) { summaryRow.appendChild(p); });
 
-    var btnKids = [goalRow];
-    if (goal) {
-      var w = rate === null ? 0 : Math.max(0, Math.min(100, rate));
-      btnKids.push(h('span', { class: 'bar' + (rate !== null && rate >= 100 ? ' full' : '') }, h('i', { style: { width: w + '%' } })));
+    /* 오늘 목표까지의 진행 막대 */
+    var barPct = null;
+    if (!off && target.value !== null) {
+      var base = target.prevValue !== null ? target.prevValue : 0;
+      var cur = val === '' ? null : Number(val);
+      var denom = target.value - base;
+      if (denom > 0) barPct = cur === null ? 0 : Math.max(0, Math.min(100, Math.round((cur - base) / denom * 100)));
+      else barPct = (cur !== null && cur >= target.value) ? 100 : 0;
     }
+
     var block = h('div', { class: 'pblock' + (off ? ' offday' : ''), attrs: { 'data-item-id': item.id, 'data-kind': 'progress' } });
     block.appendChild(h('div', { class: 'prow1' },
       h('span', { class: 'pname', text: item.name }),
@@ -2245,9 +2160,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       h('div', { class: 'pinput' }, num, h('span', { class: 'punit', text: unit }))
     ));
 
-    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
-    var manualTarget = target.manualValue;
-    var autoVal = target.autoValue;
     if (off) {
       /* 비활성 요일: 오늘 목표 입력 없이 어떤 요일에 하는지만 알려 준다 */
       block.appendChild(h('div', { class: 'daily-hint', attrs: { 'data-role': 'daily-hint' }, text: '오늘은 이 항목 요일이 아니에요 (' + C.weekdayText(item.weekdays) + ' 요일에 해요)' }));
@@ -2255,7 +2167,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var targetIn = h('input', {
         class: 'pnum pdnum',
         value: manualTarget !== null ? String(manualTarget) : '',
-        attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: autoVal !== null ? String(autoVal) : '—', 'aria-label': item.name + ' 오늘 목표 도달 지점 (' + unit + ')', 'data-item-id': item.id, 'data-role': 'today-target' },
+        attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: autoVal !== null ? String(autoVal) : '—', 'aria-label': item.name + ' 오늘 목표 (' + unit + '까지)', 'data-item-id': item.id, 'data-role': 'today-target' },
         on: {
           change: function () {
             var parsed = parseProgressInput(targetIn.value);
@@ -2268,9 +2180,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         }
       });
       var dailyHint;
-      if (manualTarget !== null) dailyHint = '아이 화면에 [' + manualTarget + unit + '까지]로 보여요 · 비우면 자동';
-      else if (autoVal !== null) dailyHint = '자동 계산 · 아이 화면에 [' + autoVal + unit + '까지]로 보여요';
-      else dailyHint = '이번 주 목표를 정하면 자동으로 계산돼요';
+      if (manualTarget !== null) dailyHint = '직접 지정 · 아이 화면에 [' + manualTarget + unit + '까지]로 보여요 · 비우면 자동';
+      else if (autoVal !== null) dailyHint = '자동 (지난 기록 ' + target.prevValue + unit + ' + 하루 ' + target.step + unit + ') · 아이 화면에 [' + autoVal + unit + '까지]';
+      else dailyHint = '목표 없음 · 첫날은 오늘 목표를 직접 넣어 주세요';
       block.appendChild(h('div', { class: 'prow-daily' },
         h('span', { class: 'daily-label', text: '오늘 목표' }),
         h('div', { class: 'pinput' }, targetIn, h('span', { class: 'punit', text: unit + '까지' }))
@@ -2278,11 +2190,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       block.appendChild(h('div', { class: 'daily-hint', attrs: { 'data-role': 'daily-hint' }, text: dailyHint }));
     }
 
-    block.appendChild(h('button', {
-      class: 'goalbtn',
-      attrs: { type: 'button', 'aria-label': item.name + ' 주간 목표 입력 또는 수정', 'data-role': 'goal-open' },
-      on: { click: function () { openGoalModal(item, C.weekStartOf(date, weekStartDay())); } }
-    }, btnKids));
+    block.appendChild(summaryRow);
+    if (barPct !== null) {
+      block.appendChild(h('span', { class: 'bar' + (barPct >= 100 ? ' full' : ''), attrs: { 'data-role': 'today-bar' } }, h('i', { style: { width: barPct + '%' } })));
+    }
     if (overall !== null) {
       var ol = C.overallLatest(db.records, item.id);
       block.appendChild(h('div', { class: 'poverall' },
@@ -2373,11 +2284,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       summaryText = done + '/' + total + ' 완료';
     } else {
       var latest = C.weekLatest(db.records, item.id, ws);
-      var rate = C.weeklyRate(db.records, db.goals, item.id, ws, weekStartDay());
       var unit = item.unit || '쪽';
-      if (latest && rate !== null) summaryText = latest.value + unit + ' · ' + Math.round(rate) + '%';
-      else if (latest) summaryText = latest.value + unit;
-      else summaryText = '기록 없음';
+      summaryText = latest ? latest.value + unit : '기록 없음';
     }
     var headBtn = h('button', {
       class: 'acc-head',
@@ -2398,7 +2306,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var body = h('div', { class: 'acc-body' });
     var grid = h('div', { class: 'days' });
     var isProg = item.type === 'progress';
-    var wsd = weekStartDay();
     days.forEach(function (d) {
       var isToday = d === today;
       var cell = h('div', { class: 'dcell' + (isToday ? ' today' : ''), attrs: { 'data-date': d } });
@@ -2414,7 +2321,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         var val = C.progressValueOn(db.records, item.id, d);
         if (val !== null) {
           cell.appendChild(h('span', { class: 'dv', text: String(val) }));
-          var amt = C.dayAmount(db.records, db.goals, item.id, d, wsd);
+          var amt = C.dayAmount(db.records, item.id, d);
           if (amt !== null) cell.appendChild(h('span', { class: 'ds', text: (amt > 0 ? '+' : '') + amt }));
         } else {
           var r2 = C.findRecord(db.records, d, child.id, item.id);
@@ -2434,42 +2341,38 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     body.appendChild(grid);
     if (isProg) {
       var unit = item.unit || '쪽';
-      var goal = C.goalForWeek(db.goals, item.id, ws);
-      var rate = C.weeklyRate(db.records, db.goals, item.id, ws, wsd);
       var latest = C.weekLatest(db.records, item.id, ws);
       var overall = C.overallRate(db.records, item);
-      var goalBox = h('div', { class: 'goalbox' });
-      if (goal) {
-        goalBox.appendChild(h('div', { class: 'gline' },
-          h('span', { text: '이번 주 목표 ' }),
-          h('b', { text: goal.start_from + ' → ' + goal.target_to + unit }),
-          rate !== null
-            ? h('span', { class: 'grate' + (rate >= 100 ? ' full' : ''), text: ' · ' + Math.round(rate) + '%' })
-            : h('span', { class: 'grate none', text: ' · 기록 없음' })
+      var infoBox = h('div', { class: 'wkprog' });
+      if (latest) {
+        var beforeWeek = C.prevProgressValue(db.records, item.id, ws);
+        var weekGain = latest.value - (beforeWeek !== null ? beforeWeek : 0);
+        infoBox.appendChild(h('div', { class: 'wkline' },
+          h('span', { text: '이번 주 최신 기록 ' }),
+          h('b', { text: latest.value + unit }),
+          h('span', { class: 'quiet', text: ' · ' + C.fmtMonthDay(latest.date) })
         ));
-        var w = rate === null ? 0 : Math.max(0, Math.min(100, rate));
-        goalBox.appendChild(h('div', { class: 'bar' + (rate !== null && rate >= 100 ? ' full' : '') }, h('i', { style: { width: w + '%' } })));
+        if (weekGain > 0) {
+          infoBox.appendChild(h('div', { class: 'wkline sub' },
+            h('span', { text: '이번 주 ' }),
+            h('b', { text: '+' + weekGain + unit })
+          ));
+        }
       } else {
-        goalBox.appendChild(h('div', { class: 'gline' }, h('span', { class: 'quiet', text: '이번 주 목표가 없어요.' })));
+        infoBox.appendChild(h('div', { class: 'wkline' }, h('span', { class: 'quiet', text: '이번 주 기록이 없어요.' })));
       }
+      infoBox.appendChild(h('div', { class: 'wkline sub' },
+        h('span', { text: '하루 분량 ' }),
+        h('b', { text: C.dailyStepOf(item) + unit })
+      ));
       if (overall !== null) {
         var ol = C.overallLatest(db.records, item.id);
-        goalBox.appendChild(h('div', { class: 'gline sub' },
+        infoBox.appendChild(h('div', { class: 'wkline sub' },
           h('span', { text: '전체 ' }),
           h('b', { text: (ol ? ol.value : 0) + '/' + item.total_amount + unit + ' · ' + Math.round(overall) + '%' })
         ));
-      } else if (latest) {
-        goalBox.appendChild(h('div', { class: 'gline sub' },
-          h('span', { text: '이번 주 최신 기록 ' }),
-          h('b', { text: latest.value + unit + ' (' + C.fmtMonthDay(latest.date) + ')' })
-        ));
       }
-      goalBox.appendChild(h('button', {
-        class: 'btn goal-edit',
-        attrs: { type: 'button', 'data-testid': 'week-goal-' + item.id },
-        on: { click: function () { openGoalModal(item, ws); } }
-      }, ic('target', 18), goal ? '주간 목표 수정' : '주간 목표 입력'));
-      body.appendChild(goalBox);
+      body.appendChild(infoBox);
     } else {
       var recordsHere = 0;
       days.forEach(function (d) { if (C.findRecord(db.records, d, child.id, item.id)) recordsHere++; });
@@ -2602,7 +2505,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var val = hasVal ? rec.progress_to : '';
     var shownName = (rec && rec.item_name_snapshot) ? rec.item_name_snapshot : item.name;
     var unit = item.unit || '쪽';
-    var amount = C.dayAmount(db.records, db.goals, item.id, date, weekStartDay());
+    var amount = C.dayAmount(db.records, item.id, date);
     var flags = [];
     if (amount !== null) flags.push('이날 ' + (amount > 0 ? '+' : '') + amount + unit);
     if (rec && rec.status === 'done' && !hasVal) flags.push('아이 체크 완료 · 숫자 전');
@@ -2686,7 +2589,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     wrap.appendChild(renderManageThemes());
     wrap.appendChild(renderManageRewards());
     wrap.appendChild(renderManageFamilyGoal());
-    wrap.appendChild(renderManageGoals());
     wrap.appendChild(renderManageExport());
     wrap.appendChild(renderManageSync());
     wrap.appendChild(renderManagePin());
@@ -2700,7 +2602,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (item.type === 'repeat') cap = reqLabel + ' · 반복형 · ' + C.weekdayText(item.weekdays);
     else {
       var wdCap = R.isRequiredItem(item) ? C.weekdayText(item.weekdays) : '매일';
-      cap = reqLabel + ' · 진도형' + (wdCap === '매일' ? '' : ' · ' + wdCap) + ' · ' + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : '');
+      cap = reqLabel + ' · 진도형' + (wdCap === '매일' ? '' : ' · ' + wdCap) + ' · ' + (item.unit || '쪽') + ' · 하루 ' + C.dailyStepOf(item) + (item.unit || '쪽') + (item.total_amount ? ' · 전체 ' + item.total_amount + (item.unit || '쪽') : '');
     }
     var sw = h('button', {
       class: 'switch-wrap small',
@@ -2754,46 +2656,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     render();
   }
 
-  function renderManageGoals() {
-    var wsd = weekStartDay();
-    var ws = C.weekStartOf(today, wsd);
-    var card = h('section', { class: 'card' });
-    card.appendChild(h('div', { class: 'card-title', text: '주간 목표 관리' }));
-    card.appendChild(h('div', { class: 'card-sub', text: '이번 주(' + C.fmtWeekRange(ws) + ') 기준이에요. 다른 주의 목표는 주간표에서 바꿀 수 있어요.' }));
-    var items = db.items.filter(function (it) { return it.type === 'progress'; });
-    items.sort(function (a, b) {
-      var ca = sortedChildren().indexOf(childById(a.child_id)), cb = sortedChildren().indexOf(childById(b.child_id));
-      if (ca !== cb) return ca - cb;
-      return (a.sort_order || 0) - (b.sort_order || 0);
-    });
-    if (!items.length) card.appendChild(h('div', { class: 'empty', text: '진도형 항목이 없어요.' }));
-    items.forEach(function (item) {
-      var child = childById(item.child_id);
-      var goal = C.goalForWeek(db.goals, item.id, ws);
-      var rate = C.weeklyRate(db.records, db.goals, item.id, ws, wsd);
-      var unit = item.unit || '쪽';
-      var text;
-      if (goal) text = '목표 ' + goal.start_from + ' → ' + goal.target_to + unit + (rate !== null ? ' · ' + Math.round(rate) + '%' : ' · 기록 없음');
-      else text = '이번 주 목표 없음';
-      card.appendChild(h('div', { class: 'grow' },
-        h('div', { class: 'dinfo' },
-          h('div', { class: 'dname', text: (child ? child.name + ' · ' : '') + item.name + (item.active ? '' : ' (꺼짐)') }),
-          h('div', { class: 'dcap', text: text })
-        ),
-        h('button', {
-          class: 'btn',
-          attrs: { type: 'button', 'data-role': 'manage-goal', 'data-item-id': item.id },
-          on: { click: function () { openGoalModal(item, C.weekStartOf(today, weekStartDay())); } }
-        }, goal ? '수정' : '입력')
-      ));
-    });
-    return card;
-  }
-
   function renderManageExport() {
     var card = h('section', { class: 'card' });
     card.appendChild(h('div', { class: 'card-title', text: '전체 기록 내보내기' }));
-    card.appendChild(h('div', { class: 'card-sub', text: '지금까지의 기록 ' + db.records.length + '건 · 항목 ' + db.items.length + '개 · 주간 목표 ' + db.goals.length + '개' }));
+    card.appendChild(h('div', { class: 'card-sub', text: '지금까지의 기록 ' + db.records.length + '건 · 항목 ' + db.items.length + '개' }));
     card.appendChild(h('div', { class: 'btn-row manage-actions' },
       h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'export-json' }, on: { click: exportJSON } }, ic('download', 18), 'JSON 내보내기'),
       h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'export-csv' }, on: { click: exportCSV } }, ic('download', 18), 'CSV 내보내기')
@@ -2909,18 +2775,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
   }
   function confirmDeleteChild(child) {
-    var itemIds = {};
-    db.items.forEach(function (it) { if (it.child_id === child.id) itemIds[it.id] = true; });
     var recCount = db.records.filter(function (r) { return r.child_id === child.id; }).length;
     openConfirmSheet({
       title: '아이를 삭제할까요?',
-      message: '「' + child.name + '」와(과) 이 아이의 학습 항목·기록(' + recCount + '건)·주간 목표·보상 요청이 함께 지워져요. 되돌릴 수 없어요.',
+      message: '「' + child.name + '」와(과) 이 아이의 학습 항목·기록(' + recCount + '건)·보상 요청이 함께 지워져요. 되돌릴 수 없어요.',
       okLabel: '삭제',
       onOk: function () {
         db.children = db.children.filter(function (c) { return c.id !== child.id; });
         db.children.slice().sort(function (a, b) { return (a.sort_order || 0) - (b.sort_order || 0); }).forEach(function (c, i) { c.sort_order = i; });
         db.items = db.items.filter(function (it) { return it.child_id !== child.id; });
-        db.goals = (db.goals || []).filter(function (g) { return !itemIds[g.item_id]; });
         db.records = (db.records || []).filter(function (r) { return r.child_id !== child.id; });
         db.reqs = (db.reqs || []).filter(function (q) { return q.child_id !== child.id; });
         db.bonus = (db.bonus || []).filter(function (b) { return b.child_id !== child.id; });
@@ -2930,7 +2793,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         }
         store.saveChildren(db.children);
         store.saveItems(db.items);
-        store.saveGoals(db.goals);
         store.saveReqs(db.reqs);
         store.saveBonus(db.bonus);
         persistAllRecords();
@@ -2942,10 +2804,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   }
   function deleteItemFully(item) {
     db.items = db.items.filter(function (it) { return it.id !== item.id; });
-    db.goals = (db.goals || []).filter(function (g) { return g.item_id !== item.id; });
     db.records = (db.records || []).filter(function (r) { return r.item_id !== item.id; });
     store.saveItems(db.items);
-    store.saveGoals(db.goals);
     persistAllRecords();
   }
 
@@ -3882,8 +3742,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var hasNumber = !!(rec && rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '');
     var autoChecked = !!(rec && rec.progress_auto === true);
     var unit = item.unit || '쪽';
-    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
-    var goal = target.goal;
+    var target = C.dailyTargetFor(db.records, item.id, date, item);
     var todayVal = C.progressValueOn(db.records, item.id, date);
     var prevVal = C.prevProgressValue(db.records, item.id, date);
     var latest = C.overallLatest(db.records, item.id);
@@ -3896,13 +3755,13 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       badge = h('span', { class: 'kid-badge none', attrs: { 'data-role': 'kid-target', 'data-source': 'none' }, text: '목표 미설정' });
     }
 
-    /* 보조 문구: 오늘 숫자가 있으면 오늘 한 만큼, 없으면 주간 목표·현재 위치 맥락 */
+    /* 보조 문구: 오늘 숫자가 있으면 오늘 한 만큼, 없으면 지금 위치와 오늘 목표 */
     var subText;
     if (todayVal !== null) {
       subText = '오늘 ' + todayVal + unit + '까지 했어요';
-    } else if (goal) {
-      if (prevVal !== null) subText = '지금 ' + prevVal + unit + ' · 이번 주 ' + goal.target_to + unit + '까지';
-      else subText = '이번 주 ' + goal.target_to + unit + '까지';
+    } else if (target.value !== null) {
+      if (prevVal !== null) subText = '지금 ' + prevVal + unit + ' · 오늘 ' + target.value + unit + '까지';
+      else subText = '오늘 ' + target.value + unit + '까지';
     } else if (latest) {
       subText = '지금 ' + latest.value + unit + '까지 했어요';
     } else {
@@ -4100,11 +3959,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var weekdays = isNew ? [] : C.normalizeWeekdays(item.weekdays);
     var unit = isNew ? '쪽' : (item.unit || '쪽');
     var total = isNew ? '' : (item.total_amount === null || item.total_amount === undefined ? '' : String(item.total_amount));
+    var step = isNew ? 1 : C.dailyStepOf(item);
 
     var errEl = h('div', { class: 'err', attrs: { role: 'alert' } });
     var nameIn = h('input', { class: 'inp', value: isNew ? '' : item.name, attrs: { type: 'text', maxlength: '40', placeholder: '예: 한글 책읽기', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': '항목 이름' } });
     var unitIn = h('input', { class: 'inp', value: unit, attrs: { type: 'text', maxlength: '8', placeholder: '쪽', autocomplete: 'off', 'aria-label': '단위' } });
     var totalIn = h('input', { class: 'inp', value: total, attrs: { type: 'number', inputmode: 'numeric', min: '1', step: '1', placeholder: '선택 (예: 120)', 'aria-label': '전체 분량' } });
+    var stepIn = h('input', { class: 'inp', value: String(step), attrs: { type: 'number', inputmode: 'numeric', min: '1', step: '1', placeholder: '1', 'aria-label': '하루 분량' } });
+    var stepUnit = h('span', { class: 'punit', attrs: { 'data-role': 'step-unit' }, text: unit });
 
     var reqBox = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': '필수/선택 구분' } });
     var typeBox = h('div', { class: 'seg', attrs: { role: 'group', 'aria-label': '항목 유형' } });
@@ -4213,6 +4075,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         var b = unitChips.children[i];
         b.classList.toggle('on', b.textContent === cur);
       }
+      stepUnit.textContent = cur || '쪽';
     }
     ['쪽', '문제', '단원', '강', 'Day'].forEach(function (u) {
       unitChips.appendChild(h('button', {
@@ -4230,6 +4093,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     wdBox.appendChild(wdHint);
     progressBox.appendChild(field('단위', unitIn));
     progressBox.appendChild(unitChips);
+    progressBox.appendChild(field('하루 분량', h('div', { class: 'inwrap' }, stepIn, stepUnit), '오늘 목표는 지난 기록 + 하루 분량으로 자동으로 잡혀요. 예: 어제 3쪽까지 했고 하루 2쪽이면 오늘은 5쪽까지.'));
     progressBox.appendChild(field('전체 분량', totalIn, '선택 사항이에요. 비워 두면 전체 누적률은 표시하지 않아요.'));
 
     function save() {
@@ -4271,8 +4135,17 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           if (!isFinite(n) || n <= 0) { errEl.textContent = '전체 분량은 0보다 큰 숫자로 입력해 주세요.'; totalIn.focus(); return; }
           totalNum = n;
         }
+        var stepRaw = stepIn.value.trim();
+        var stepNum = 1;
+        if (stepRaw !== '') {
+          var stv = Number(stepRaw);
+          if (!isFinite(stv) || stv < 1 || Math.floor(stv) !== stv) {
+            errEl.textContent = '하루 분량은 1 이상의 정수로 입력해 주세요.'; stepIn.focus(); return;
+          }
+          stepNum = stv;
+        }
         if (isNew) {
-          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, weekdays: C.normalizeWeekdays(weekdays), unit: u, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) };
+          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, weekdays: C.normalizeWeekdays(weekdays), unit: u, daily_step: stepNum, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) };
           applyTimer(newProg);
           db.items.push(newProg);
         } else {
@@ -4280,6 +4153,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           item.required = isReq;
           item.weekdays = C.normalizeWeekdays(weekdays);
           item.unit = u;
+          item.daily_step = stepNum;
           item.total_amount = totalNum;
           applyTimer(item);
           delete item.points;
@@ -4311,7 +4185,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
               closeSheet();
               openConfirmSheet({
                 title: '항목을 삭제할까요?',
-                message: '「' + item.name + '」 항목과 이 항목의 기록·주간 목표가 모두 지워져요. 잠시 멈추고 싶다면 목록의 스위치를 끄면 돼요.',
+                message: '「' + item.name + '」 항목과 이 항목의 기록이 모두 지워져요. 잠시 멈추고 싶다면 목록의 스위치를 끄면 돼요.',
                 okLabel: '삭제',
                 onOk: function () { deleteItemFully(item); toast('항목을 삭제했어요'); render(); }
               });
@@ -4329,107 +4203,6 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       repaintUnit();
       paintTimerChips();
       setTimeout(function () { try { nameIn.focus(); } catch (e) { /* ignore */ } }, 30);
-    });
-  }
-
-  /* ---------- modals: weekly goal ---------- */
-  function openGoalModal(item, weekStart) {
-    var child = childById(item.child_id) || { name: '' };
-    var unit = item.unit || '쪽';
-    var wsd = weekStartDay();
-    var existing = C.goalForWeek(db.goals, item.id, weekStart);
-    var prevWs = C.addDays(weekStart, -7);
-    var prevGoal = C.goalForWeek(db.goals, item.id, prevWs);
-    var prevLatest = C.weekLatest(db.records, item.id, prevWs);
-    var prevRate = C.weeklyRate(db.records, db.goals, item.id, prevWs, wsd);
-    var rate = C.weeklyRate(db.records, db.goals, item.id, weekStart, wsd);
-    var weekEnd = C.addDays(weekStart, 6);
-    var entries = C.progressEntries(db.records, item.id).filter(function (e) { return e.date >= weekStart && e.date <= weekEnd; });
-
-    var startIn = h('input', {
-      class: 'inp',
-      value: existing ? String(existing.start_from) : '',
-      attrs: { type: 'number', inputmode: 'numeric', min: '0', step: '1', placeholder: prevLatest ? String(prevLatest.value + 1) : '예: 3', 'aria-label': '시작 지점' }
-    });
-    var targetIn = h('input', {
-      class: 'inp',
-      value: existing ? String(existing.target_to) : '',
-      attrs: { type: 'number', inputmode: 'numeric', min: '1', step: '1', placeholder: '예: 45', 'aria-label': '목표 도달 지점' }
-    });
-    var errEl = h('div', { class: 'err', attrs: { role: 'alert' } });
-
-    var thisWeekText;
-    if (entries.length) {
-      thisWeekText = '이번 주 기록: ' + entries.map(function (e) { return e.value + unit + '(' + C.fmtWeekday(e.date) + ')'; }).join(' → ')
-        + (rate !== null ? ' · 달성률 ' + Math.round(rate) + '%' : '');
-    } else {
-      thisWeekText = '이번 주 기록은 아직 없어요.';
-    }
-    var lastWeekText;
-    if (prevGoal) {
-      lastWeekText = '목표 ' + prevGoal.start_from + ' → ' + prevGoal.target_to + unit + ' · '
-        + (prevLatest
-          ? '마지막 기록 ' + prevLatest.value + unit + ' (' + C.fmtMonthDay(prevLatest.date) + ')' + (prevRate !== null ? ' · 달성률 ' + Math.round(prevRate) + '%' : '')
-          : '기록 없음');
-    } else {
-      lastWeekText = prevLatest ? '목표 없음 · 마지막 기록 ' + prevLatest.value + unit + ' (' + C.fmtMonthDay(prevLatest.date) + ')' : '목표와 기록이 없어요.';
-    }
-
-    openSheet(function (sheet, ctx) {
-      sheet.appendChild(sheetHeader('주간 목표 · ' + item.name, ctx, child.name + ' · ' + C.fmtWeekRange(weekStart)));
-      var body = h('div', { class: 'form' });
-      body.appendChild(h('div', { class: 'inset' },
-        h('div', { class: 'inset-t', text: '이번 주' }),
-        h('div', { class: 'inset-v', attrs: { 'data-testid': 'goal-thisweek' }, text: thisWeekText })
-      ));
-      var lastBox = h('div', { class: 'inset' },
-        h('div', { class: 'inset-t', text: '지난주 (' + C.fmtWeekRange(prevWs) + ')' }),
-        h('div', { class: 'inset-v', attrs: { 'data-testid': 'goal-lastweek' }, text: lastWeekText })
-      );
-      if (prevLatest) {
-        lastBox.appendChild(h('button', {
-          class: 'btn small',
-          attrs: { type: 'button', 'data-testid': 'goal-use-last' },
-          on: { click: function () { startIn.value = String(prevLatest.value + 1); errEl.textContent = ''; startIn.focus(); } }
-        }, '지난주 마지막 기록 ' + prevLatest.value + unit + ' 다음(' + (prevLatest.value + 1) + unit + ')부터'));
-      }
-      body.appendChild(lastBox);
-      body.appendChild(h('div', { class: 'two-col' },
-        field('이번 주 시작 지점 (포함)', withUnit(startIn, unit)),
-        field('목표 도달 지점', withUnit(targetIn, unit))
-      ));
-      body.appendChild(h('div', { class: 'fhint', attrs: { 'data-testid': 'goal-hint' }, text: '시작 지점을 포함해서 세요. 예: 3 → 7' + unit + '이면 3·4·5·6·7' + unit + ' 총 5' + unit }));
-      body.appendChild(errEl);
-      body.appendChild(h('div', { class: 'btn-row' },
-        existing ? h('button', {
-          class: 'btn danger',
-          attrs: { type: 'button', 'data-testid': 'goal-delete' },
-          on: { click: function () { removeGoal(item.id, weekStart); closeSheet(); toast('이번 주 목표를 지웠어요'); render(); } }
-        }, '목표 삭제') : null,
-        h('button', {
-          class: 'btn primary',
-          attrs: { type: 'button', 'data-testid': 'goal-save' },
-          on: { click: function () {
-            errEl.textContent = '';
-            var s = startIn.value.trim(), t = targetIn.value.trim();
-            if (s === '' || t === '') { errEl.textContent = '시작 지점과 목표 도달 지점을 모두 입력해 주세요.'; return; }
-            var sn = Number(s), tn = Number(t);
-            if (!isFinite(sn) || !isFinite(tn) || sn < 0 || tn < 0) { errEl.textContent = '0 이상의 숫자로 입력해 주세요.'; return; }
-            if (tn <= C.goalBaseline(sn)) {
-              errEl.textContent = sn > 0
-                ? '목표 도달 지점은 시작 지점(' + sn + ') 이상이어야 해요. (시작 지점 포함)'
-                : '목표 도달 지점은 1 이상이어야 해요.';
-              targetIn.focus(); return;
-            }
-            setGoal(item.id, weekStart, sn, tn);
-            closeSheet();
-            toast('주간 목표를 저장했어요');
-            render();
-          } }
-        }, '저장')
-      ));
-      sheet.appendChild(body);
-      setTimeout(function () { try { (existing ? targetIn : startIn).focus(); } catch (e) { /* ignore */ } }, 30);
     });
   }
 
