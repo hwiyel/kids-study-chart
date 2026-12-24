@@ -1919,7 +1919,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         if (r.daily_target_to !== null && r.daily_target_to !== undefined && r.daily_target_to !== '') {
           /* 오늘 목표(daily_target_to)는 남기고 완료·숫자 기록만 지운다 */
           if (r.status !== 'planned' || r.progress_to !== null || r.memo) {
-            r.status = 'planned'; r.progress_to = null; r.memo = ''; r.updated_at = nowISO();
+            r.status = 'planned'; r.progress_to = null; r.memo = ''; delete r.progress_auto; r.updated_at = nowISO();
             changed = true;
           }
           next.push(r);
@@ -1954,6 +1954,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   }
   function setProgress(date, childId, item, value) {
     if (value === null) { deleteRecordFor(date, childId, item.id); return null; }
+    /* 부모가 숫자를 직접 고치면 아이 체크로 자동 채운 값이 아니게 된다(아이가 다시 눌러 풀 수 없음) */
+    var existing = C.findRecord(db.records, date, childId, item.id);
+    if (existing && existing.progress_auto) delete existing.progress_auto;
     return upsertRecord(date, childId, item, { status: 'done', progress_to: value });
   }
   /* 부모가 오늘 아이 화면에 보여줄 목표 지점(daily_target_to)을 직접 지정/해제. null이면 자동 계산으로 돌아간다. */
@@ -1978,18 +1981,31 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     }
     upsertRecord(date, childId, item, { status: 'planned', progress_to: null, daily_target_to: value });
   }
+  /* 아이가 진도형 항목을 체크하면 오늘 목표(A안)까지 한 것으로 progress_to를 자동 기록한다.
+     목표가 없으면(목표 미설정) 기존처럼 status:'done' · progress_to:null.
+     자동 기록에는 progress_auto:true 를 붙여, 아이가 잘못 눌렀을 때 한 번 더 눌러 풀 수 있게 하고
+     부모가 숫자를 직접 고치면(setProgress) 이 표시를 지워 임의로 풀지 못하게 한다. */
+  function autoProgressValue(target) {
+    if (!target) return null;
+    if (target.value === null || target.value === undefined || target.value === '') return null;
+    var v = Number(target.value);
+    return (isFinite(v) && v >= 0) ? v : null;
+  }
   function childCheckProgress(date, childId, item) {
     var rec = C.findRecord(db.records, date, childId, item.id);
     if (rec && (rec.status === 'done' || (rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== ''))) return rec;
+    var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
+    var auto = autoProgressValue(target);
+    if (auto !== null) return upsertRecord(date, childId, item, { status: 'done', progress_to: auto, progress_auto: true });
     return upsertRecord(date, childId, item, { status: 'done', progress_to: null });
   }
   function childUndoProgress(date, childId, item) {
     var rec = C.findRecord(db.records, date, childId, item.id);
-    if (rec && rec.status === 'done' && (rec.progress_to === null || rec.progress_to === undefined || rec.progress_to === '')) {
-      deleteRecordFor(date, childId, item.id);
-      return true;
-    }
-    return false;
+    if (!rec || rec.status !== 'done') return false;
+    var hasNumber = rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '';
+    if (hasNumber && rec.progress_auto !== true) return false;
+    deleteRecordFor(date, childId, item.id);
+    return true;
   }
   function setGoal(itemId, weekStart, startFrom, targetTo) {
     var g = C.goalForWeek(db.goals, itemId, weekStart);
@@ -3888,6 +3904,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var rec = C.findRecord(db.records, date, child.id, item.id);
     var done = C.isProgressDone(rec);
     var hasNumber = !!(rec && rec.progress_to !== null && rec.progress_to !== undefined && rec.progress_to !== '');
+    var autoChecked = !!(rec && rec.progress_auto === true);
     var unit = item.unit || '쪽';
     var target = C.dailyTargetFor(db.records, db.goals, item.id, date, weekStartDay(), item);
     var goal = target.goal;
@@ -3920,7 +3937,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       attrs: { type: 'button', 'aria-pressed': done ? 'true' : 'false', 'data-item-id': item.id, 'data-kind': 'progress', 'data-role': 'kid-progress' },
       on: { click: function () {
         if (done) {
-          if (hasNumber) { toast('이미 기록했어요'); return; }
+          if (hasNumber && !autoChecked) { toast('이미 기록했어요'); return; }
           var removed = childUndoProgress(date, child.id, item);
           render();
           if (removed) { toast('체크를 풀었어요'); playCheer(themeOfChild(child.id), 'undo'); }
