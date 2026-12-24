@@ -325,6 +325,26 @@
   .card-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;margin-bottom:2px}
   .card-title-row .card-title{margin:0}
   .day-date{font-size:20px;font-weight:400;letter-spacing:-.01em;min-width:0}
+  /* 쉬는 날(Day Off) — 부모 오늘 탭 카드 · 달력 날짜 패널 토글 */
+  .dayoff-card{padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+  .dayoff-card.on{background:var(--banner-bg)}
+  .dayoff-row{display:flex;align-items:center;gap:10px;min-width:0}
+  .dayoff-emoji{font-size:22px;line-height:1;flex:none}
+  .dayoff-emoji.sm{font-size:18px}
+  .dayoff-info{flex:1;min-width:0}
+  .dayoff-title{font-size:16px;font-weight:700;line-height:1.3;color:var(--text)}
+  .dayoff-sub{font-size:12px;color:var(--quiet);line-height:1.4;margin-top:1px;overflow-wrap:anywhere}
+  .dayoff-switch{gap:6px;min-height:44px}
+  .dayoff-state{font-size:12px;font-weight:800;color:var(--quiet);letter-spacing:.02em}
+  .dayoff-card.on .dayoff-state{color:var(--amber)}
+  .dayoff-memo-row{display:flex;min-width:0}
+  .dayoff-memo{width:100%;min-height:44px;box-shadow:inset 0 0 0 1.5px var(--line)}
+  .dp-dayoff{background:var(--fill);border-radius:14px;padding:4px 6px 4px 10px;display:flex;flex-direction:column;gap:6px;min-width:0}
+  .dp-dayoff.on{background:var(--banner-bg)}
+  .dp-dayoff-row{display:flex;align-items:center;gap:8px;min-width:0}
+  .dp-dayoff-row .switch-wrap{flex:1;justify-content:space-between;min-width:0}
+  .dp-dayoff.on .switch-wrap{color:var(--amber)}
+  .dp-dayoff .dayoff-memo-row{padding:0 2px 4px}
   .switch-wrap{appearance:none;-webkit-appearance:none;display:inline-flex;align-items:center;gap:8px;min-height:44px;background:none;color:var(--quiet);font-size:13px;font-weight:600;flex:none}
   .switch{width:46px;height:28px;border-radius:999px;background:var(--track);position:relative;display:block;flex:none;transition:background 160ms ease-out}
   .switch i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:999px;background:#FFFFFF;display:block;transition:transform 160ms ease-out, background 160ms ease-out}
@@ -450,6 +470,10 @@
   .cal-dots{display:flex;gap:3px;height:5px;align-items:center}
   .cal-dots i{width:5px;height:5px;border-radius:50%;display:block}
   .cal-cell.sel .cal-dots i{background:var(--on-key) !important}
+  .cal-cell .cal-off{font-size:9px;line-height:1.5;font-weight:800;padding:0 5px;border-radius:999px;background:var(--banner-bg);color:var(--amber);white-space:nowrap}
+  .cal-cell.sel .cal-off{background:var(--on-key);color:var(--key)}
+  .dcell .dcell-off{font-size:9px;line-height:1.3;font-weight:800;padding:0 5px;border-radius:999px;background:var(--banner-bg);color:var(--amber);white-space:nowrap}
+  .dcell.today .dcell-off{background:rgba(255,255,255,.24);color:var(--on-key)}
   .day-panel{display:flex;flex-direction:column;gap:14px}
   .dp-title{font-size:20px;font-weight:400;letter-spacing:-.01em}
   .dp-sub{font-size:12px;color:var(--quiet);margin-top:2px}
@@ -683,6 +707,12 @@
   .child-view .empty{color:var(--k-sub)}
   .cheer{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:12px;padding:18px 16px;border-radius:22px;background:var(--k-card);color:var(--k-card-ink);font-size:20px;line-height:1.3;text-align:center;box-shadow:var(--k-shadow)}
   .cheer-emoji{font-size:28px;line-height:1;flex:none}
+  /* 쉬는 날 안내 배너(아이 화면) — 요약 카드 아래, 할 일 목록 위 */
+  .dayoff-banner{display:flex;align-items:center;gap:10px;margin-bottom:12px;padding:14px 16px;border-radius:22px;background:var(--k-accent);color:var(--k-accent-ink);box-shadow:var(--k-shadow)}
+  .dayoff-b-emoji{font-size:26px;line-height:1;flex:none}
+  .dayoff-b-txt{min-width:0}
+  .dayoff-b-title{font-family:Jua,Pretendard,system-ui,sans-serif;font-size:19px;line-height:1.25}
+  .dayoff-b-sub{font-family:Pretendard,system-ui,sans-serif;font-size:13px;font-weight:700;line-height:1.4;margin-top:2px;overflow-wrap:anywhere;opacity:.86}
 
   /* 폭죽 캔버스 */
   #fx{position:fixed;left:0;top:0;right:0;bottom:0;width:100%;height:100%;pointer-events:none;z-index:300;display:block}
@@ -973,6 +1003,34 @@ var StudyCheckCore = (function () {
     return wd.length > 0 && wd.indexOf(dow(date)) === -1;
   }
   function appliesOn(item, date) { return !isOffDay(item, date); }  function isScheduledDay(item, date) { return appliesOn(item, date); }
+  /* ── 쉬는 날(Day Off) — 가족 공통. sc_day_offs: { 'YYYY-MM-DD': '메모' | true | { memo } }
+     키가 있으면 그날이 쉬는 날이다. 값은 선택 메모(빈 문자열이어도 쉬는 날), 예전/다른 형태(true·객체)도 읽어 준다. */
+  function isDayOff(dayOffs, date) {
+    if (!dayOffs || typeof dayOffs !== 'object' || !date) return false;
+    if (!Object.prototype.hasOwnProperty.call(dayOffs, date)) return false;
+    var v = dayOffs[date];
+    if (v === false || v === null || v === undefined) return false;
+    if (typeof v === 'object') return v.off !== false;
+    return true;
+  }
+  function dayOffMemoOf(dayOffs, date) {
+    if (!isDayOff(dayOffs, date)) return '';
+    var v = dayOffs[date];
+    if (typeof v === 'string') return v.trim();
+    if (v && typeof v === 'object') return String(v.memo || v.note || '').trim();
+    return '';
+  }
+  /* 쉬는 날 켜기/끄기 — 새 객체를 돌려준다(원본 유지). memo를 안 넘기면 기존 메모를 유지한다. */
+  function setDayOff(dayOffs, date, on, memo) {
+    var out = {};
+    if (dayOffs && typeof dayOffs === 'object' && !Array.isArray(dayOffs)) {
+      Object.keys(dayOffs).forEach(function (k) { out[k] = dayOffs[k]; });
+    }
+    if (!on) { delete out[date]; return out; }
+    var m = (memo === null || memo === undefined) ? dayOffMemoOf(dayOffs, date) : String(memo).trim();
+    out[date] = m;
+    return out;
+  }
   function weekdayText(weekdays) {
     var wd = normalizeWeekdays(weekdays);
     if (!wd.length) return '매일';
@@ -1167,7 +1225,8 @@ var StudyCheckCore = (function () {
       reqs: 'sc_reward_reqs',
       family: 'sc_family_goal',
       sound: 'sc_kid_sound',
-      bonus: 'sc_bonus_points'
+      bonus: 'sc_bonus_points',
+      dayOffs: 'sc_day_offs'
     };
     function getJSON(key, fb) {
       try {
@@ -1225,6 +1284,9 @@ var StudyCheckCore = (function () {
       var bonus = getJSON(K.bonus, []);
       if (!Array.isArray(bonus)) bonus = [];
       bonus = bonus.filter(function (b) { return b && typeof b === 'object' && b.child_id && b.date; });
+      /* 쉬는 날(가족 공통) — 없으면 빈 객체로만 읽고 저장하지 않는다(기존 데이터 보존) */
+      var dayOffs = getJSON(K.dayOffs, null);
+      if (!dayOffs || typeof dayOffs !== 'object' || Array.isArray(dayOffs)) dayOffs = {};
       return {
         children: children,
         items: items,
@@ -1236,7 +1298,8 @@ var StudyCheckCore = (function () {
         reqs: reqs,
         family: family,
         sound: sound,
-        bonus: bonus
+        bonus: bonus,
+        dayOffs: dayOffs
       };
     }
     function saveChildren(v) { setJSON(K.children, v); }
@@ -1256,6 +1319,7 @@ var StudyCheckCore = (function () {
     function saveFamily(v) { setJSON(K.family, v); }
     function saveSound(v) { try { storage.setItem(K.sound, v); } catch (e) { /* ignore */ } }
     function saveBonus(v) { setJSON(K.bonus, v); }
+    function saveDayOffs(v) { setJSON(K.dayOffs, v); }
     return {
       seedIfNeeded: seedIfNeeded,
       loadAll: loadAll,
@@ -1269,6 +1333,7 @@ var StudyCheckCore = (function () {
       saveFamily: saveFamily,
       saveSound: saveSound,
       saveBonus: saveBonus,
+      saveDayOffs: saveDayOffs,
       keys: K
     };
   }
@@ -1296,6 +1361,7 @@ var StudyCheckCore = (function () {
       items: data.items || [],
       daily_records: sortRecords(data.records || [], data.children, data.items),
       settings: data.settings || {},
+      day_offs: data.dayOffs || {},
       reward_shop: {
         themes: data.themes || {},
         rewards: data.rewards || [],
@@ -1355,6 +1421,9 @@ var StudyCheckCore = (function () {
     usesWeekdays: usesWeekdays,
     isOffDay: isOffDay,
     appliesOn: appliesOn, isScheduledDay: isScheduledDay,
+    isDayOff: isDayOff,
+    dayOffMemoOf: dayOffMemoOf,
+    setDayOff: setDayOff,
     weekdayText: weekdayText,
     itemsForChild: itemsForChild,
     findRecord: findRecord,
@@ -1474,8 +1543,11 @@ var StudyCheckRewards = (function () {
   function balanceOf(earned, spent) { return Math.max(0, earned - spent); }
   function spendableOf(earned, spent, pending) { return earned - spent - pending; }
 
-  /* 연속 달성 스트릭: 필수를 모두 완료한 날 기준(items 없으면 완료 기록 기준) */
-  function streak(records, childId, today, items) {
+  /* 연속 달성 스트릭: 필수를 모두 완료한 날 기준(items 없으면 완료 기록 기준).
+     dayOffs(쉬는 날, 가족 공통)에 있는 날은 미완료여도 끊지 않고 건너뛴다 — 일수(n)는 그대로.
+     쉬는 날이라도 필수를 모두 완료한 날(days[cur])은 평소처럼 +1일로 센다.
+     오늘이 아직 안 끝난 날이면 기존처럼 어제로 한 칸 내려가서 이어 본다. */
+  function streak(records, childId, today, items, dayOffs) {
     var days = {};
     if (Array.isArray(items)) {
       uniqueDatesForChild(records, childId).forEach(function (d) {
@@ -1485,9 +1557,14 @@ var StudyCheckRewards = (function () {
       (records || []).forEach(function (r) { if (r.child_id === childId && r.status === 'done') days[r.date] = true; });
     }
     var cur = today;
-    if (!days[cur]) cur = StudyCheckCore.addDays(cur, -1);
     var n = 0;
-    while (days[cur]) { n++; cur = StudyCheckCore.addDays(cur, -1); }
+    var guard = 0;
+    while (guard++ < 3660) {
+      if (days[cur]) { n++; cur = StudyCheckCore.addDays(cur, -1); continue; }
+      if (StudyCheckCore.isDayOff(dayOffs, cur)) { cur = StudyCheckCore.addDays(cur, -1); continue; }
+      if (cur === today) { cur = StudyCheckCore.addDays(cur, -1); continue; }
+      break;
+    }
     return n;
   }
 
@@ -1655,7 +1732,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     return {
       children: d.children, items: d.items, settings: d.settings, records: d.records,
       themes: d.themes || {}, rewards: d.rewards || null, reqs: d.reqs || [], family: d.family || null, sound: d.sound,
-      bonus: d.bonus || []
+      bonus: d.bonus || [], dayOffs: (d.dayOffs && typeof d.dayOffs === 'object' && !Array.isArray(d.dayOffs)) ? d.dayOffs : {}
     };
   }
 
@@ -1794,6 +1871,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function isPinSet() { return /^\d{4}$/.test(db.settings.parent_pin || ''); }
   function isRewardShopOn() { return db.settings.reward_shop_enabled === true; }
   function isFamilyGoalOn() { return db.settings.family_goal_enabled === true; }
+
+  /* ---------- 쉬는 날(Day Off) — 가족 공통. sc_day_offs에 날짜별로 저장한다 ---------- */
+  function isDateDayOff(date) { return C.isDayOff(db.dayOffs, date); }
+  function dayOffMemoOn(date) { return C.dayOffMemoOf(db.dayOffs, date); }
+  function setDateDayOff(date, on, memo) {
+    db.dayOffs = C.setDayOff(db.dayOffs, date, on, memo);
+    store.saveDayOffs(db.dayOffs);
+  }
 
   function persistDate(date) {
     var list = db.records.filter(function (r) { return r.date === date; });
@@ -2015,10 +2100,83 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         h('span', { class: 'switch' + (state.showOffDay ? ' on' : '') }, h('i'))
       )
     ));
+    wrap.appendChild(renderTodayDayOff(date));
     var grid = h('div', { class: 'child-grid' });
     sortedChildren().forEach(function (child) { grid.appendChild(renderTodayChild(child, date)); });
     wrap.appendChild(grid);
     return wrap;
+  }
+
+  /* ---------- 부모: 오늘 탭 — 오늘 쉬는 날 원터치 토글 (+ 선택 메모) ---------- */
+  function dayOffCalLabel(date) {
+    var m = dayOffMemoOn(date);
+    return C.fmtFull(date) + (isDateDayOff(date) ? ' · 쉬는 날' + (m ? ' (' + m + ')' : '') : '');
+  }
+  function syncDayOffCalLabel(date) {
+    var cell = document.querySelector('.cal-cell[data-date="' + date + '"]');
+    if (cell) cell.setAttribute('aria-label', dayOffCalLabel(date));
+  }
+  function dayOffMemoInput(date, testid) {
+    var memoIn = h('input', {
+      class: 'inp dayoff-memo',
+      value: dayOffMemoOn(date),
+      attrs: { type: 'text', maxlength: '30', placeholder: '메모 (선택) — 예: 크리스마스, 여행', autocomplete: 'off', 'aria-label': '쉬는 날 메모', 'data-role': 'dayoff-memo', 'data-testid': testid },
+      on: {
+        change: function () {
+          if (!isDateDayOff(date)) return;
+          setDateDayOff(date, true, memoIn.value);
+          syncDayOffCalLabel(date);
+          toast(memoIn.value.trim() ? '쉬는 날 메모를 저장했어요' : '쉬는 날 메모를 지웠어요');
+        },
+        keydown: function (e) { if (e.key === 'Enter') { e.preventDefault(); memoIn.blur(); } }
+      }
+    });
+    return memoIn;
+  }
+
+  function renderTodayDayOff(date) {
+    var on = isDateDayOff(date);
+    var sw = h('button', {
+      class: 'switch-wrap dayoff-switch',
+      attrs: { type: 'button', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': '오늘을 쉬는 날로 ' + (on ? '풀기' : '정하기'), 'data-testid': 'today-dayoff-toggle', 'data-role': 'today-dayoff-toggle' },
+      on: { click: function () {
+        setDateDayOff(date, !on);
+        toast(!on ? '오늘을 쉬는 날로 했어요' : '오늘 쉬는 날을 풀었어요');
+        render();
+      } }
+    }, h('span', { class: 'dayoff-state', attrs: { 'data-role': 'dayoff-state' }, text: on ? 'ON' : 'OFF' }), h('span', { class: 'switch' + (on ? ' on' : '') }, h('i')));
+    return h('section', { class: 'card dayoff-card' + (on ? ' on' : ''), attrs: { 'data-testid': 'today-dayoff-card', 'data-role': 'today-dayoff-card', 'data-on': on ? 'true' : 'false' } },
+      h('div', { class: 'dayoff-row' },
+        h('span', { class: 'dayoff-emoji', attrs: { 'aria-hidden': 'true' }, text: '🌙' }),
+        h('div', { class: 'dayoff-info' },
+          h('div', { class: 'dayoff-title', text: '오늘 쉬는 날' }),
+          h('div', { class: 'dayoff-sub', text: on ? '오늘은 연속 기록만 지켜져요 · 필수를 다 하면 평소처럼 +10⭐' : '쉬는 날로 정하면 오늘은 별 없이 연속 기록이 끊기지 않아요' })
+        ),
+        sw
+      ),
+      on ? h('div', { class: 'dayoff-memo-row' }, dayOffMemoInput(date, 'today-dayoff-memo')) : null
+    );
+  }
+
+  /* ---------- 부모: 달력 탭 — 고른 날짜를 쉬는 날로 미리 지정/해제 ---------- */
+  function renderDayOffControl(date) {
+    var on = isDateDayOff(date);
+    var sw = h('button', {
+      class: 'switch-wrap dayoff-switch',
+      attrs: { type: 'button', role: 'switch', 'aria-checked': on ? 'true' : 'false', 'aria-label': C.fmtDayLabel(date) + '을(를) 쉬는 날로 ' + (on ? '풀기' : '정하기'), 'data-testid': 'dayoff-selected-toggle', 'data-role': 'dayoff-selected-toggle' },
+      on: { click: function () {
+        setDateDayOff(date, !on);
+        toast(!on ? C.fmtMonthDay(date) + '을(를) 쉬는 날로 했어요' : C.fmtMonthDay(date) + ' 쉬는 날을 풀었어요');
+        render();
+      } }
+    }, h('span', { text: on ? '이 날 쉬는 날 ON' : '이 날 쉬는 날' }), h('span', { class: 'switch' + (on ? ' on' : '') }, h('i')));
+    return h('div', { class: 'dp-dayoff' + (on ? ' on' : ''), attrs: { 'data-role': 'dayoff-control', 'data-date': date, 'data-on': on ? 'true' : 'false' } },
+      h('div', { class: 'dp-dayoff-row' },
+        h('span', { class: 'dayoff-emoji sm', attrs: { 'aria-hidden': 'true' }, text: '🌙' }),
+        sw
+      ),
+      on ? h('div', { class: 'dayoff-memo-row' }, dayOffMemoInput(date, 'dayoff-selected-memo')) : null
+    );
   }
 
   /* ---------- 부모 전용: 추가 칭찬 포인트(+1) 바 (아이 화면에는 그리지 않는다) ---------- */
@@ -2308,8 +2466,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var isProg = item.type === 'progress';
     days.forEach(function (d) {
       var isToday = d === today;
-      var cell = h('div', { class: 'dcell' + (isToday ? ' today' : ''), attrs: { 'data-date': d } });
+      var dayOffDay = isDateDayOff(d);
+      var cell = h('div', { class: 'dcell' + (isToday ? ' today' : '') + (dayOffDay ? ' dayoff' : ''), attrs: { 'data-date': d, 'data-dayoff': dayOffDay ? 'true' : 'false' } });
       cell.appendChild(h('span', { class: 'dl', text: C.WEEK_NAMES[C.dow(d)] }));
+      if (dayOffDay) cell.appendChild(h('span', { class: 'dcell-off', attrs: { 'data-role': 'week-dayoff' }, text: '쉼' }));
       if (!isProg) {
         var rec = C.findRecord(db.records, d, child.id, item.id);
         var off = C.isOffDay(item, d);
@@ -2420,14 +2580,16 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
     var grid = h('div', { class: 'cal-grid' });
     C.monthGrid(cal.y, cal.m, wsd).forEach(function (cell) {
-      var cls = 'cal-cell' + (cell.inMonth ? '' : ' out') + (cell.date === today ? ' today' : '') + (cell.date === state.calDate ? ' sel' : '');
+      var offDay = isDateDayOff(cell.date);
+      var cls = 'cal-cell' + (cell.inMonth ? '' : ' out') + (cell.date === today ? ' today' : '') + (cell.date === state.calDate ? ' sel' : '') + (offDay ? ' dayoff' : '');
       var btn = h('button', {
         class: cls,
-        attrs: { type: 'button', 'aria-label': C.fmtFull(cell.date), 'aria-pressed': cell.date === state.calDate ? 'true' : 'false', 'data-date': cell.date },
+        attrs: { type: 'button', 'aria-label': dayOffCalLabel(cell.date), 'aria-pressed': cell.date === state.calDate ? 'true' : 'false', 'data-date': cell.date },
         on: { click: function () { state.calDate = cell.date; state.calMonth = monthOf(cell.date); render(); } }
       },
         h('span', { class: 'cn', text: String(cell.day) })
       );
+      if (offDay) btn.appendChild(h('span', { class: 'cal-off', attrs: { 'data-role': 'cal-dayoff' }, text: '쉼' }));
       var dots = h('span', { class: 'cal-dots' });
       var map = recByDate[cell.date] || {};
       sortedChildren().forEach(function (ch) {
@@ -2448,6 +2610,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       h('div', { class: 'dp-title', text: C.fmtDayLabel(date) }),
       h('div', { class: 'dp-sub', text: date === today ? '오늘 · 두 아이 기록 전체' : '두 아이 기록 전체 조회·수정 (꺼진 항목·요일 외 항목 포함)' })
     ));
+    card.appendChild(renderDayOffControl(date));
     sortedChildren().forEach(function (child) {
       var sec = h('div', { class: 'dp-child', attrs: { 'data-child': child.id } });
       var recCount = db.records.filter(function (r) { return r.date === date && r.child_id === child.id && C.isRecordSubstantive(r); }).length;
@@ -3566,7 +3729,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var ctk = themeOfChild(ch.id), CT = THEMES[ctk];
       var on = !!(child && child.id === ch.id);
       var st = childStats(ch.id);
-      var stk = R.streak(db.records, ch.id, today, db.items);
+      var stk = R.streak(db.records, ch.id, today, db.items, db.dayOffs);
       picker.appendChild(h('button', {
         class: 'kid t-' + ctk + (on ? ' on' : ''),
         attrs: { type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-child': ch.id, 'data-testid': 'kid-pick-' + ch.id },
@@ -3608,7 +3771,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       if (R.isItemDoneOn(db.records, child.id, item, date)) allDoneCount++;
     });
     var st = childStats(child.id);
-    var streak = R.streak(db.records, child.id, date, db.items);
+    var streak = R.streak(db.records, child.id, date, db.items, db.dayOffs);
     var todayStars = R.todayEarned(db.records, db.items, child.id, date, db.bonus);
     var lv = R.levelInfo(st.earned);
     var lvTitle = T.levelTitles[Math.min(lv.idx, T.levelTitles.length - 1)];
@@ -3646,6 +3809,19 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       ));
     }
     wrap.appendChild(dash);
+
+    /* 쉬는 날 안내 배너 — 오늘 진행도·레벨 요약 카드 바로 아래에 가볍고 따뜻하게.
+       할 일 목록은 그대로 두어 아이가 원하면 자발적으로 체크할 수 있다. */
+    if (isDateDayOff(date)) {
+      var dayOffMemo = dayOffMemoOn(date);
+      wrap.appendChild(h('div', { class: 'dayoff-banner', attrs: { role: 'note', 'data-role': 'dayoff-banner', 'data-testid': 'kid-dayoff-banner' } },
+        h('span', { class: 'dayoff-b-emoji', attrs: { 'aria-hidden': 'true' }, text: '🌙' }),
+        h('div', { class: 'dayoff-b-txt' },
+          h('div', { class: 'dayoff-b-title', text: '오늘은 쉬는 날' }),
+          h('div', { class: 'dayoff-b-sub', attrs: { 'data-role': 'dayoff-banner-text' }, text: dayOffMemo || '푹 쉬어도 연속 기록은 이어져요!' })
+        )
+      ));
+    }
 
     /* 축하 배너는 오늘 진행도·레벨 요약 카드 바로 아래, 필수 할 일 섹션 위에 둔다(스크롤 없이 보이게).
        그날의 필수 항목을 모두 채우면 보여 준다(선택 항목이 남아도).
