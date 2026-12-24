@@ -3589,6 +3589,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     try {
       ensureFx();
       sizeFx();
+      fxCanvas.setAttribute('data-strength', String(strength || 1));
       var ctx = fxCtx;
       if (!ctx) return;
       var W = fxW, H = fxH;
@@ -3685,14 +3686,19 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
        이 체크가 마지막 필수 항목을 채운 경우에만 +10⭐를 표시하고, 선택 항목에는 별 표기를 붙이지 않는다. */
     var reqAllDone = R.isRequiredItem(item) && R.isDayRequiredDone(db.records, db.items, child.id, date);
     var pts = reqAllDone ? R.DAILY_REQUIRED_POINTS : 0;
+    /* 축포는 그날의 필수 항목을 모두 채운 순간에 터진다 — 선택 항목이 남아 있어도 터지고,
+       이미 필수 100%인 뒤 선택 항목을 더 체크할 때는 다시 터지지 않는다.
+       필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 기존처럼 모두 완료 축하. */
+    var hasRequiredToday = items.some(function (it) { return R.isRequiredItem(it); });
+    var big = reqAllDone || (all && !hasRequiredToday);
     var head;
     if (all) head = T.emoji + ' 오늘 할 일 모두 완료!';
     else if (reqAllDone) head = T.emoji + ' 오늘 필수 할 일 모두 완료!';
     else head = T.emoji + ' ' + T.cheers[Math.floor(Math.random() * T.cheers.length)];
     var sub = item.name + ' 완료' + (pts > 0 ? ' · +' + pts + '⭐' : '');
     showCheer(head, sub, T);
-    confetti(T, all ? 1.7 : 1);
-    playCheer(tk, all ? 'all' : 'check');
+    confetti(T, big ? 1.7 : 1);
+    playCheer(tk, big ? 'all' : 'check');
     toast('와! ' + item.name + ' 다 했어요. 멋져요!');
   }
 
@@ -3891,8 +3897,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     }
     wrap.appendChild(list);
 
-    if (items.length && allDoneCount === items.length) {
-      wrap.appendChild(h('div', { class: 'cheer', attrs: { 'data-role': 'all-done' } },
+    /* 축하 배너도 그날의 필수 항목을 모두 채우면 보여 준다(선택 항목이 남아도).
+       필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 보여 준다. */
+    var reqAllDoneToday = total > 0 && doneCount === total;
+    var allItemsDone = items.length > 0 && allDoneCount === items.length;
+    if (reqAllDoneToday || allItemsDone) {
+      wrap.appendChild(h('div', { class: 'cheer', attrs: { 'data-role': 'all-done', 'data-scope': allItemsDone ? 'all' : 'required' } },
         h('span', { class: 'cheer-emoji', attrs: { 'aria-hidden': 'true' }, text: T.emoji }),
         h('span', { text: T.allDone })
       ));
