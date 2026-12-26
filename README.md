@@ -90,6 +90,8 @@ curl -X PUT http://localhost:8090/api/state \
 
 - SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`
 - DB 경로는 환경변수 `DB_PATH` 로 바꿀 수 있습니다. (기본값 `/data/study_chart.db`)
+- 요청 본문 크기 상한은 환경변수 `MAX_CONTENT_LENGTH`(바이트, 기본 `5242880` = 5MB), 키 하나의 값 크기 상한은 `MAX_VALUE_BYTES`(바이트, 기본 `524288` = 512KB)입니다. 넘으면 `413`과 `{"ok": false, "error": "payload too large"}`(또는 `"value too large"`)를 돌려줍니다.
+- 잘못된 JSON·형식은 `400`, 서버 내부 오류는 `500`과 `{"ok": false, "error": "internal server error"}`로만 응답합니다. 오류 상세(트레이스백)는 서버 로그에만 남습니다.
 - 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. (가족 단위 사용을 전제로 한 마지막 쓰기 우선 방식입니다.)
 
 ---
