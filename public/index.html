@@ -1252,7 +1252,7 @@ var StudyCheckCore = (function () {
       var settings = getJSON(K.settings, initialSettings());
       if (!settings || typeof settings !== 'object') settings = initialSettings();
       if (typeof settings.week_start_day !== 'number') settings.week_start_day = 1;
-      if (typeof settings.parent_pin !== 'string') settings.parent_pin = '';
+      if (typeof settings.parent_pin !== 'string') delete settings.parent_pin;
       if (typeof settings.reward_shop_enabled !== 'boolean') settings.reward_shop_enabled = false;
       if (typeof settings.family_goal_enabled !== 'boolean') settings.family_goal_enabled = false;
       var children = getJSON(K.children, initialChildren());
@@ -1354,6 +1354,14 @@ var StudyCheckCore = (function () {
       return String(a.item_id).localeCompare(String(b.item_id));
     });
   }
+  function exportableSettings(settings) {
+    /* 내보내기 파일에는 부모 PIN을 절대 담지 않는다. */
+    var out = {};
+    if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
+      Object.keys(settings).forEach(function (k) { if (k !== 'parent_pin') out[k] = settings[k]; });
+    }
+    return out;
+  }
   function buildExportJSON(data, exportedAt) {
     return {
       app: 'study-check',
@@ -1362,7 +1370,7 @@ var StudyCheckCore = (function () {
       children: data.children || [],
       items: data.items || [],
       daily_records: sortRecords(data.records || [], data.children, data.items),
-      settings: data.settings || {},
+      settings: exportableSettings(data.settings),
       day_offs: data.dayOffs || {},
       reward_shop: {
         themes: data.themes || {},
@@ -1643,6 +1651,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   var store = C.createStore(storage);
   var db = loadDb(); /* 시작 전 기본값(저장소에 아직 아무것도 쓰지 않음) — finishBoot에서 서버/로컬 상태로 다시 불러온다 */
 
+  /* 서버 모드 부모 PIN 상태 — 서버도 브라우저도 평문 PIN을 저장하지 않는다.
+     PIN_SERVER_MARK(ksc_pin_server)는 이 브라우저가 서버 PIN을 쓰던 기기인지 기억해
+     서버가 잠시 꺼졌을 때 부모 화면 잠금을 풀어 버리지 않기 위한 표시다(값 자체는 저장 안 함). */
+  var PIN_SERVER_MARK = 'ksc_pin_server';
+  var pinInfo = { is_default: true, locked_offline: false };
+
+  function readLocalFlag(k) { try { return rawStorage.getItem(k); } catch (e) { return null; } }
+  function writeLocalFlag(k, v) { try { rawStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+
   function scKeys() {
     var keys = [];
     for (var i = 0; i < rawStorage.length; i++) {
@@ -1650,6 +1667,23 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       if (k && k.indexOf('sc_') === 0) keys.push(k);
     }
     return keys;
+  }
+  function stripServerLocalPin() {
+    /* 서버 동기화 상태에서는 브라우저 localStorage에도 평문 parent_pin을 남기지 않는다. */
+    try {
+      var raw = rawStorage.getItem('sc_settings');
+      if (!raw) return;
+      var s = JSON.parse(raw);
+      if (s && typeof s === 'object' && Object.prototype.hasOwnProperty.call(s, 'parent_pin')) {
+        delete s.parent_pin;
+        rawStorage.setItem('sc_settings', JSON.stringify(s));
+      }
+    } catch (e) { /* ignore */ }
+  }
+  function sanitizeServerDbPin() {
+    if (sync.server && db && db.settings && Object.prototype.hasOwnProperty.call(db.settings, 'parent_pin')) {
+      delete db.settings.parent_pin;
+    }
   }
   function localSnapshot() {
     var out = {};
@@ -1768,6 +1802,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     fetch('api/state', { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (j) {
+        if (j && typeof j.pin_is_default === 'boolean') {
+          pinInfo.is_default = j.pin_is_default;
+          pinInfo.locked_offline = false;
+          writeLocalFlag(PIN_SERVER_MARK, '1');
+        }
         var st = stateFromResponse(j);
         if (!st || sync.pushing || Object.keys(sync.dirty).length) return;
         var incoming = {};
@@ -1775,6 +1814,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         if (sameState(localSnapshot(), incoming)) return;
         applyServerState(incoming);
         db = loadDb();
+        sanitizeServerDbPin();
         if (state.childId && !childById(state.childId)) state.childId = '';
         render(false);
         toast('다른 기기의 변경을 불러왔어요');
@@ -1923,7 +1963,54 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function sortedChildren() {
     return db.children.slice().sort(function (a, b) { return (a.sort_order || 0) - (b.sort_order || 0); });
   }
-  function isPinSet() { return /^\d{4}$/.test(db.settings.parent_pin || ''); }
+  function isServerPinMode() { return sync.server || pinInfo.locked_offline; }
+  function isPinSet() {
+    if (isServerPinMode()) return true;
+    return /^\d{4}$/.test(db.settings.parent_pin || '');
+  }
+  function isDefaultPin() {
+    if (sync.server) return !!pinInfo.is_default;
+    if (pinInfo.locked_offline) return false;
+    return (db.settings.parent_pin || '') === '0000';
+  }
+  function verifyParentPin(pin, cb) {
+    /* cb({ ok: bool, error: 'offline'|null }) */
+    if (!sync.server) {
+      if (pinInfo.locked_offline) { cb({ ok: false, error: 'offline' }); return; }
+      var localPin = db.settings.parent_pin || '';
+      cb({ ok: /^\d{4}$/.test(localPin) && pin === localPin, error: null });
+      return;
+    }
+    fetch('api/pin/verify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin })
+    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) { if (!j || !j.ok) throw new Error('bad response'); cb({ ok: !!j.valid, error: null }); })
+      .catch(function () { cb({ ok: false, error: 'offline' }); });
+  }
+  function changeParentPin(currentPin, newPin, cb) {
+    /* cb({ ok: bool, error: 'invalid'|'offline'|null }) */
+    if (!sync.server) {
+      if (pinInfo.locked_offline) { cb({ ok: false, error: 'offline' }); return; }
+      db.settings.parent_pin = newPin;
+      store.saveSettings(db.settings);
+      cb({ ok: true, error: null });
+      return;
+    }
+    fetch('api/pin/change', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_pin: currentPin, new_pin: newPin })
+    }).then(function (r) {
+      if (r.status === 403) { cb({ ok: false, error: 'invalid' }); return; }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then(function (j) {
+        if (!j || !j.ok) throw new Error('bad response');
+        pinInfo.is_default = !!j.pin_is_default;
+        pinInfo.locked_offline = false;
+        writeLocalFlag(PIN_SERVER_MARK, '1');
+        cb({ ok: true, error: null });
+      });
+    }).catch(function () { cb({ ok: false, error: 'offline' }); });
+  }
   function isRewardShopOn() { return db.settings.reward_shop_enabled === true; }
   function isFamilyGoalOn() { return db.settings.family_goal_enabled === true; }
 
@@ -2915,11 +3002,20 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
   function renderManagePin() {
     var set = isPinSet();
-    var pin = db.settings.parent_pin || '';
     var sub;
-    if (!set) sub = '아직 PIN이 없어요. 아이 화면에 들어가기 전에 설정해 주세요.';
-    else if (pin === '0000') sub = '기본 PIN 0000이 설정되어 있어요. 원하면 다른 4자리 숫자로 바꿔 주세요.';
-    else sub = 'PIN이 설정되어 있어요. 아이 화면에서 부모 화면으로 돌아올 때 필요해요.';
+    if (sync.server) {
+      sub = isDefaultPin()
+        ? '기본 PIN 0000이 설정되어 있어요. 원하면 다른 4자리 숫자로 바꿔 주세요.'
+        : 'PIN이 설정되어 있어요. 아이 화면에서 부모 화면으로 돌아올 때 필요해요.';
+    } else if (pinInfo.locked_offline) {
+      sub = '서버에 연결하면 부모 PIN을 확인하고 바꿀 수 있어요.';
+    } else if (!set) {
+      sub = '아직 PIN이 없어요. 아이 화면에 들어가기 전에 설정해 주세요.';
+    } else if (isDefaultPin()) {
+      sub = '기본 PIN 0000이 설정되어 있어요. 원하면 다른 4자리 숫자로 바꿔 주세요.';
+    } else {
+      sub = 'PIN이 설정되어 있어요. 아이 화면에서 부모 화면으로 돌아올 때 필요해요.';
+    }
     var card = h('section', { class: 'card' });
     card.appendChild(h('div', { class: 'card-title', text: '부모 PIN' }));
     card.appendChild(h('div', { class: 'card-sub', attrs: { 'data-testid': 'pin-desc' }, text: sub }));
@@ -4457,8 +4553,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var ctx;
     var stage = opts.mode === 'verify' ? 'verify' : (opts.mode === 'change' ? 'current' : 'new');
     var firstPin = '';
+    var currentPinVerified = '';
     var buf = '';
     var errMsg = '';
+    var busy = false;
 
     var titleEl = h('div', { class: 'sheet-title' });
     var subEl = h('div', { class: 'sheet-sub' });
@@ -4481,28 +4579,49 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       msgEl.textContent = errMsg;
     }
     function pressDigit(d) {
-      if (buf.length >= 4) return;
+      if (busy || buf.length >= 4) return;
       errMsg = '';
       buf += d;
       paint();
       if (buf.length === 4) setTimeout(submit, 90);
     }
     function backspace() {
-      if (!buf.length) return;
+      if (busy || !buf.length) return;
       buf = buf.slice(0, -1);
       errMsg = '';
       paint();
     }
+    function verifyFailed(res, stageName) {
+      if (res && res.error === 'offline') {
+        errMsg = (sync.server || pinInfo.locked_offline)
+          ? '서버에 연결할 수 없어 PIN을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.'
+          : '서버에 연결해야 PIN을 확인할 수 있어요. 잠시 후 다시 시도해 주세요.';
+      } else {
+        errMsg = stageName === 'current' ? '현재 PIN이 맞지 않아요.' : 'PIN이 맞지 않아요. 다시 눌러 주세요.';
+      }
+      buf = '';
+      paint();
+    }
     function submit() {
-      var pin = db.settings.parent_pin || '';
+      if (busy) return;
       if (stage === 'verify') {
-        if (/^\d{4}$/.test(pin) && buf === pin) { ctx.close(); if (opts.onSuccess) opts.onSuccess(); }
-        else { errMsg = 'PIN이 맞지 않아요. 다시 눌러 주세요.'; buf = ''; paint(); }
+        var given = buf;
+        busy = true;
+        verifyParentPin(given, function (res) {
+          busy = false;
+          if (res.ok) { ctx.close(); if (opts.onSuccess) opts.onSuccess(); }
+          else verifyFailed(res, 'verify');
+        });
         return;
       }
       if (stage === 'current') {
-        if (/^\d{4}$/.test(pin) && buf === pin) { stage = 'new'; buf = ''; errMsg = ''; paint(); }
-        else { errMsg = '현재 PIN이 맞지 않아요.'; buf = ''; paint(); }
+        var current = buf;
+        busy = true;
+        verifyParentPin(current, function (res) {
+          busy = false;
+          if (res.ok) { currentPinVerified = current; stage = 'new'; buf = ''; errMsg = ''; paint(); }
+          else verifyFailed(res, 'current');
+        });
         return;
       }
       if (stage === 'new') {
@@ -4512,11 +4631,32 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       }
       /* confirm */
       if (buf === firstPin) {
-        db.settings.parent_pin = buf;
-        store.saveSettings(db.settings);
-        ctx.close();
-        toast(opts.mode === 'change' ? '부모 PIN을 바꿨어요' : '부모 PIN을 설정했어요');
-        if (opts.onSuccess) opts.onSuccess();
+        var newPin = buf;
+        busy = true;
+        var currentForChange = sync.server ? (opts.mode === 'change' ? currentPinVerified : '0000') : '';
+        changeParentPin(currentForChange, newPin, function (res) {
+          busy = false;
+          if (res.ok) {
+            ctx.close();
+            toast(opts.mode === 'change' ? '부모 PIN을 바꿨어요' : '부모 PIN을 설정했어요');
+            if (state.view === 'parent') render(false);
+            if (opts.onSuccess) opts.onSuccess();
+            return;
+          }
+          if (res.error === 'invalid' && opts.mode === 'change') {
+            stage = 'current'; firstPin = ''; buf = ''; currentPinVerified = '';
+            errMsg = '현재 PIN이 맞지 않아요. 처음부터 다시 눌러 주세요.';
+          } else if (res.error === 'offline') {
+            stage = 'new'; firstPin = ''; buf = ''; currentPinVerified = '';
+            errMsg = (sync.server || pinInfo.locked_offline)
+              ? '서버에 연결할 수 없어 PIN을 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.'
+              : '서버에 연결해야 PIN을 바꿀 수 있어요. 잠시 후 다시 시도해 주세요.';
+          } else {
+            stage = 'new'; firstPin = ''; buf = ''; currentPinVerified = '';
+            errMsg = 'PIN을 바꾸지 못했어요. 다시 시도해 주세요.';
+          }
+          paint();
+        });
       } else {
         stage = 'new'; firstPin = ''; buf = ''; errMsg = '두 번 입력한 PIN이 달라요. 처음부터 다시 눌러 주세요.';
         paint();
@@ -4621,21 +4761,28 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     setInterval(function () { if (document.visibilityState === 'visible') pullFromServer(false); }, 15000);
     window.addEventListener('focus', function () { pullFromServer(false); });
   }
-  function finishBoot(serverState) {
+  function finishBoot(serverState, pinIsDefault) {
     if (booted) return;
     booted = true;
     clearTimeout(bootTimer);
     if (serverState) {
       sync.server = true;
+      if (typeof pinIsDefault === 'boolean') pinInfo.is_default = pinIsDefault;
+      pinInfo.locked_offline = false;
+      writeLocalFlag(PIN_SERVER_MARK, '1');
       var hasAny = Object.keys(serverState).some(function (k) { return k.indexOf('sc_') === 0; });
       if (hasAny) {
         applyServerState(serverState);
+        stripServerLocalPin();
         db = loadDb();
+        sanitizeServerDbPin();
         render(false);
       } else {
         /* 서버 첫 실행: 범용 초기 데이터를 시드해서 서버에 올린다 */
         store.seedIfNeeded();
+        stripServerLocalPin();
         db = loadDb();
+        sanitizeServerDbPin();
         render(false);
         scKeys().forEach(function (k) { sync.dirty[k] = true; });
         flushDirty(false);
@@ -4643,6 +4790,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       startSyncTimers();
     } else {
       sync.server = false;
+      /* 이전에 서버 PIN을 쓰던 브라우저라면 서버가 꺼져 있어도 부모 화면을 그냥 열어 주지 않는다. */
+      pinInfo.locked_offline = readLocalFlag(PIN_SERVER_MARK) === '1';
       try { store.seedIfNeeded(); } catch (e) { /* 저장소를 쓸 수 없으면 기본값으로만 동작 */ }
       db = loadDb();
       render(false);
@@ -4655,7 +4804,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       .then(function (j) {
         var st = stateFromResponse(j);
         if (!st) throw new Error('bad state');
-        finishBoot(st);
+        finishBoot(st, j && typeof j.pin_is_default === 'boolean' ? j.pin_is_default : undefined);
       })
       .catch(function () { finishBoot(null); });
   } catch (e) { finishBoot(null); }
