@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timedelta, timezone
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -33,23 +34,58 @@ def now_iso() -> str:
     return datetime.now(KST).isoformat(timespec="seconds")
 
 
-def connect() -> sqlite3.Connection:
+_DB_INIT_LOCK = threading.RLock()
+_DB_READY: set[str] = set()
+
+
+def init_db() -> None:
+    """DB 디렉터리·파일을 만들고 WAL과 kv 테이블을 한 번만 준비한다.
+
+    모듈 import 시점이 아니라 ensure_db()(첫 요청) 또는 __main__ 기동 시점에 부릅니다.
+    """
     path = db_path()
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     conn = sqlite3.connect(path, timeout=15)
-    conn.execute("PRAGMA busy_timeout=8000")
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS kv (
-            key        TEXT PRIMARY KEY,
-            value      TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+    try:
+        conn.execute("PRAGMA busy_timeout=8000")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS kv (
+                key        TEXT PRIMARY KEY,
+                value      TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
         )
-        """
-    )
+        conn.commit()
+    finally:
+        conn.close()
+    with _DB_INIT_LOCK:
+        _DB_READY.add(_abs_db_path())
+
+
+def _abs_db_path() -> str:
+    return os.path.abspath(db_path())
+
+
+def ensure_db() -> None:
+    """프로세스·DB 경로당 한 번만 init_db()를 실행한다. DB 파일이 사라졌으면 다시 준비한다."""
+    path = _abs_db_path()
+    if path in _DB_READY and os.path.exists(path):
+        return
+    with _DB_INIT_LOCK:
+        if path in _DB_READY and os.path.exists(path):
+            return
+        _DB_READY.discard(path)
+        init_db()
+
+
+def connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path(), timeout=15)
+    conn.execute("PRAGMA busy_timeout=8000")
     return conn
 
 
@@ -78,6 +114,7 @@ def health():
 @app.get("/api/state")
 def get_state():
     try:
+        ensure_db()
         conn = connect()
         try:
             rows = conn.execute("SELECT key, value FROM kv ORDER BY key").fetchall()
@@ -113,6 +150,7 @@ def put_state():
 
     ts = now_iso()
     try:
+        ensure_db()
         conn = connect()
         try:
             with conn:
@@ -134,4 +172,5 @@ def put_state():
 
 
 if __name__ == "__main__":
+    init_db()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8090")))
