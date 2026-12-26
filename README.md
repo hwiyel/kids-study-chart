@@ -72,8 +72,10 @@ DB_PATH=./data/study_chart.db gunicorn -w 2 -b 0.0.0.0:8090 server:app
 | --- | --- | --- |
 | `GET` | `/` | 앱 페이지(`public/index.html`) |
 | `GET` | `/api/health` | 상태 확인 → `{"ok": true}` |
-| `GET` | `/api/state` | 전체 상태 → `{"ok": true, "state": {키: 값, ...}}` |
-| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N}` |
+| `GET` | `/api/state` | 앱 상태(`sc_*` 키만) → `{"ok": true, "state": {키: 값, ...}, "pin_is_default": bool}`. `parent_pin`·`_server_*` 내부 키는 내려주지 않습니다. |
+| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N}`. `sc_*` 외 키는 400 `reserved key`, `sc_settings.parent_pin`은 저장하지 않습니다(PIN은 `/api/pin/change`로만 변경). |
+| `POST` | `/api/pin/verify` | `{"pin": "1234"}` → `{"ok": true, "valid": true/false}`. 서버 해시(또는 아직 안 바꿨으면 기본 `0000`)와 비교 |
+| `POST` | `/api/pin/change` | `{"current_pin": "0000", "new_pin": "1234"}` → `{"ok": true, "pin_is_default": false}`. 현재 PIN이 틀리면 403 |
 
 ```bash
 curl http://localhost:8090/api/health
@@ -90,6 +92,7 @@ curl -X PUT http://localhost:8090/api/state \
 
 - SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`
 - DB 경로는 환경변수 `DB_PATH` 로 바꿀 수 있습니다. (기본값 `/data/study_chart.db`)
+- **부모 PIN 저장**: 서버는 PIN을 평문으로 저장·반환하지 않습니다. `kv`의 보호 키 `_server_pin_hash`에 PBKDF2-HMAC-SHA256(랜덤 salt, 120,000회) 해시만 저장하고, `/api/pin/verify`·`/api/pin/change`로만 검증·변경합니다. 예전 DB에 `sc_settings.parent_pin` 평문이 있으면 기동 후 첫 요청·PIN 요청 때 자동으로 해시로 옮기고 평문을 지웁니다(기본값 `0000`이면 해시 없이 기본 PIN으로 유지). JSON 내보내기(`buildExportJSON`)에도 `parent_pin`은 포함되지 않습니다.
 - 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. (가족 단위 사용을 전제로 한 마지막 쓰기 우선 방식입니다.)
 
 ---
@@ -107,6 +110,8 @@ sqlite3 data/study_chart.db ".backup 'backup-$(date +%F).db'"
 ## 리버스 프록시 · HTTPS · 외부 접근 팁
 
 부모 PIN은 아이가 부모 화면으로 못 들어가게 막는 **자녀 보호용 잠금**이지, 인터넷에 열어 둘 인증 수단이 아닙니다. 외부에 공개할 때는 반드시 HTTPS와 접근 제어를 함께 두세요.
+
+> 참고: 부모 PIN은 서버에 해시로만 저장되고 `/api/state` 응답에 나오지 않지만, `/api/state` 자체는 인증이 없는 가족용 API입니다(아이 화면 로드·체크 저장을 막지 않기 위해서입니다). 아이들의 사용을 막지 않으려면 공개 호스트 전체를 접근 제어로 닫는 대신 VPN·Access List 같은 기기 단위 접근 제한을 고려하고, 4자리 PIN은 추측하기 쉬운 자녀 잠금용입니다.
 
 ### Caddy (자동 HTTPS)
 
@@ -174,7 +179,7 @@ server {
 | `sc_children` | 아이 목록(이름·메모·색) |
 | `sc_items` | 학습 항목(반복형·진도형, 요일·단위·하루 분량 `daily_step`·필수/선택 `required`·타이머 분 `timer_minutes`) |
 | `sc_rec_YYYY-MM-DD` | 날짜별 기록(도달 숫자 `progress_to`·오늘 목표 `daily_target_to`·자동 기록 `progress_auto`) |
-| `sc_settings` | 주간 시작 요일·부모 PIN |
+| `sc_settings` | 주간 시작 요일·보상 상점/가족 목표 사용 여부 (부모 PIN은 서버 해시 `_server_pin_hash`로 분리 저장) |
 | `sc_themes` | 아이별 세계관 테마 |
 | `sc_rewards` · `sc_reward_reqs` | 보상 상점·요청 |
 | `sc_family_goal` | 가족 공동 목표 |
