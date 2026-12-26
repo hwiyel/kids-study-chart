@@ -525,6 +525,8 @@
   .chip.color-chip.on{box-shadow:0 0 0 2px var(--card), 0 0 0 4px var(--key)}
   .sync-state{display:inline-flex;align-items:center;gap:6px;margin-top:10px;padding:4px 12px;border-radius:999px;background:var(--fill);font-size:13px;font-weight:700;color:var(--quiet)}
   .sync-state.on{color:var(--green)}
+  .sync-state.wait{color:var(--amber)}
+  .sync-state.err{color:var(--red)}
 
   /* manage: 세계관 */
   .theme-row{display:flex;flex-direction:column;gap:8px;padding:12px 0 2px;border-top:1px dashed var(--line);margin-top:10px}
@@ -1616,13 +1618,20 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
      서버(Docker)에서 열면 api/state 와 연결되어 모든 변경을 SQLite에 저장하고 다른 기기와
      맞춘다. 정적 파일로만 열면(또는 API가 없으면) 이 브라우저의 localStorage에만 저장된다. */
   var rawStorage = window.localStorage;
-  var sync = { server: false, dirty: {}, timer: null, pushing: false };
+  var SYNC_RETRY_BASE_MS = 2000;
+  var SYNC_RETRY_MAX_MS = 30000;
+  var sync = {
+    server: false, dirty: {}, timer: null, flushTimer: null, retryTimer: null,
+    retryMs: 0, pushing: false, failStreak: 0, warned: false, lastError: ''
+  };
 
   function markDirty(key) {
     if (!sync.server) return;
     sync.dirty[key] = true;
+    /* 재시도 백오프 대기 중에는 그 타이머가 모든 dirty를 보낸다(180ms 타이머로 백오프를 덮지 않는다) */
+    if (sync.retryTimer) return;
     if (sync.timer) clearTimeout(sync.timer);
-    sync.timer = setTimeout(function () { flushDirty(false); }, 180);
+    sync.timer = setTimeout(function () { sync.timer = null; flushDirty(false); }, 180);
   }
   var storage = {
     getItem: function (k) { try { return rawStorage.getItem(k); } catch (e) { return null; } },
@@ -1677,11 +1686,27 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       try { rawStorage.setItem(k, raw); } catch (e) { /* ignore */ }
     });
   }
+  function clearSyncTimeout(name) {
+    if (sync[name]) { clearTimeout(sync[name]); sync[name] = null; }
+  }
+  function scheduleFlush(delay) {
+    clearSyncTimeout('flushTimer');
+    sync.flushTimer = setTimeout(function () { sync.flushTimer = null; flushDirty(false); }, delay);
+  }
+  function scheduleRetry() {
+    if (!sync.server) return;
+    sync.retryMs = sync.retryMs ? Math.min(sync.retryMs * 2, SYNC_RETRY_MAX_MS) : SYNC_RETRY_BASE_MS;
+    clearSyncTimeout('retryTimer');
+    sync.retryTimer = setTimeout(function () { sync.retryTimer = null; flushDirty(false); }, sync.retryMs);
+  }
   function flushDirty(keepalive) {
     if (!sync.server) return;
     var keys = Object.keys(sync.dirty);
     if (!keys.length) return;
-    if (sync.pushing) { if (sync.timer) clearTimeout(sync.timer); sync.timer = setTimeout(function () { flushDirty(false); }, 200); return; }
+    /* 진행 중인 요청이 있으면 dirty를 그대로 두고 돌아간다. 끝난 요청의 후속 처리(성공 시 flushTimer, 실패 시 retryTimer)가 이어서 보낸다. */
+    if (sync.pushing) return;
+    clearSyncTimeout('timer');
+    clearSyncTimeout('flushTimer');
     sync.dirty = {};
     var payload = {};
     keys.forEach(function (k) {
@@ -1693,14 +1718,44 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var opts = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
     if (keepalive) opts.keepalive = true;
     fetch('api/state', opts)
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function () {
+      .then(function (r) {
+        if (!r.ok) {
+          var err = new Error('HTTP ' + r.status);
+          err.status = r.status;
+          throw err;
+        }
         sync.pushing = false;
-        if (Object.keys(sync.dirty).length) { if (sync.timer) clearTimeout(sync.timer); sync.timer = setTimeout(function () { flushDirty(false); }, 200); }
+        sync.retryMs = 0;
+        sync.failStreak = 0;
+        sync.warned = false;
+        sync.lastError = '';
+        clearSyncTimeout('retryTimer');
+        refreshManageSync();
+        if (Object.keys(sync.dirty).length) scheduleFlush(200);
       })
-      .catch(function () {
+      .catch(function (err) {
         sync.pushing = false;
+        var status = (err && typeof err.status === 'number') ? err.status : 0;
+        /* 4xx(408/429 제외)는 다시 보내도 같은 결과라 재시도를 멈추고 알린다. */
+        var permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
+        if (permanent) {
+          sync.retryMs = 0;
+          clearSyncTimeout('retryTimer');
+          sync.lastError = 'HTTP ' + status;
+          toast('저장 요청이 거부됐어요 (' + sync.lastError + '). 서버 상태를 확인해 주세요.');
+          refreshManageSync();
+          if (Object.keys(sync.dirty).length) scheduleFlush(200);
+          return;
+        }
+        /* 네트워크 오류·5xx·408/429는 dirty를 되돌리고 지수 백오프로 재시도한다. */
         keys.forEach(function (k) { sync.dirty[k] = true; });
+        sync.failStreak += 1;
+        scheduleRetry();
+        if (sync.failStreak >= 3 && !sync.warned) {
+          sync.warned = true;
+          toast('서버에 저장하지 못했어요. 연결되면 자동으로 다시 보낼게요.');
+        }
+        refreshManageSync();
       });
   }
   function pullFromServer(force) {
@@ -2832,15 +2887,30 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
   function renderManageSync() {
     var on = !!sync.server;
+    var delayed = on && (sync.retryTimer !== null || sync.failStreak > 0);
+    var errored = on && !!sync.lastError;
+    var syncKey = !on ? 'local' : (errored ? 'error' : (delayed ? 'delayed' : 'server'));
+    var label = !on ? '로컬 저장 모드' : (errored ? '동기화 오류' : (delayed ? '동기화 지연 · 다시 시도 중' : '서버 동기화 중'));
+    var sub = on
+      ? (errored
+        ? '마지막 저장 요청이 거부됐어요 (' + sync.lastError + '). 서버 상태를 확인해 주세요.'
+        : (delayed
+          ? '서버에 저장하지 못한 변경이 있어요. 연결이 회복되면 자동으로 다시 보내요.'
+          : '개인 서버(SQLite)와 자동으로 동기화되고 있어요. 변경 내용은 바로 서버에 저장되고, 다른 기기의 변경도 주기적으로 불러와요.'))
+      : '이 브라우저(localStorage)에만 저장되고 있어요. Docker 서버(server.py)로 열면 가족 기기끼리 자동으로 동기화돼요.';
     var card = h('section', { class: 'card', attrs: { 'data-testid': 'manage-sync' } });
     card.appendChild(h('div', { class: 'card-title', text: '데이터 저장·동기화' }));
-    card.appendChild(h('div', { class: 'card-sub', text: on
-      ? '개인 서버(SQLite)와 자동으로 동기화되고 있어요. 변경 내용은 바로 서버에 저장되고, 다른 기기의 변경도 주기적으로 불러와요.'
-      : '이 브라우저(localStorage)에만 저장되고 있어요. Docker 서버(server.py)로 열면 가족 기기끼리 자동으로 동기화돼요.' }));
-    card.appendChild(h('div', { class: 'sync-state' + (on ? ' on' : ''), attrs: { 'data-testid': 'sync-mode', 'data-sync': on ? 'server' : 'local' } },
-      ic(on ? 'check-circle' : 'circle', 16), on ? '서버 동기화 중' : '로컬 저장 모드'
+    card.appendChild(h('div', { class: 'card-sub', text: sub }));
+    card.appendChild(h('div', { class: 'sync-state' + (on ? ' on' : '') + (delayed ? ' wait' : '') + (errored ? ' err' : ''), attrs: { 'data-testid': 'sync-mode', 'data-sync': syncKey } },
+      ic(!on ? 'circle' : ((delayed || errored) ? 'circle' : 'check-circle'), 16), label
     ));
     return card;
+  }
+
+  function refreshManageSync() {
+    var card = document.querySelector('[data-testid="manage-sync"]');
+    if (!card || !card.parentNode) return;
+    card.parentNode.replaceChild(renderManageSync(), card);
   }
 
   function renderManagePin() {
@@ -4590,6 +4660,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       .catch(function () { finishBoot(null); });
   } catch (e) { finishBoot(null); }
 
+  window.addEventListener('online', function () {
+    if (!sync.server) return;
+    if (sync.retryTimer || Object.keys(sync.dirty).length) {
+      sync.retryMs = 0;
+      clearSyncTimeout('retryTimer');
+      flushDirty(false);
+    }
+  });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { if (Object.keys(sync.dirty).length) flushDirty(true); }
     else if (sync.server) pullFromServer(false);
