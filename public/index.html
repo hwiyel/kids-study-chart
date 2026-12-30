@@ -1508,7 +1508,21 @@ var StudyCheckRewards = (function () {
      start_date: 항목을 추가한 날. 그 전 날짜에는 이 항목이 없어도 별을 막지 않는다.
      rule_log: [{ until, required, weekdays, active }] (until 오름차순). date <= until인 날은 그때 규칙으로 센다.
      removed_on: 삭제한 날(sc_removed_items에만 있음). 그날부터는 세지 않는다.
-     셋 다 없는 예전 항목은 지금 규칙을 모든 날짜에 쓴다(기존 계산과 같음). */
+     start_date가 없는 예전 항목은 앱이 만든 id에 든 생성 시각으로 추가한 날을 알아낸다(startDateOf).
+     셋 다 알 수 없는 항목은 지금 규칙을 모든 날짜에 쓴다(기존 계산과 같음). */
+  var ID_TIME_MIN = Date.UTC(2026, 0, 1);
+  var idDateCache = {};
+  /* 항목을 추가한 날. 앱이 만든 id는 'it_' + 생성 시각(ms, 36진수 8자리) + 임의 글자라서, 예전 항목도 저장값을 바꾸지 않고 알 수 있다.
+     기본 예시 항목(it_first_read 등)이나 시각으로 볼 수 없는 id는 '' (모름) */
+  function startDateOf(item) {
+    if (item.start_date) return item.start_date;
+    var id = String(item.id || '');
+    if (Object.prototype.hasOwnProperty.call(idDateCache, id)) return idDateCache[id];
+    var m = /^it_([0-9a-z]{8})[0-9a-z]{0,4}$/.exec(id);
+    var ms = m ? parseInt(m[1], 36) : NaN;
+    idDateCache[id] = (ms >= ID_TIME_MIN && ms <= Date.now() + 86400000) ? StudyCheckCore.todaySeoul(ms) : '';
+    return idDateCache[id];
+  }
   function ruleOf(item) {
     return {
       required: isRequiredItem(item),
@@ -1526,7 +1540,7 @@ var StudyCheckRewards = (function () {
   /* 규칙을 바꾼 뒤 부른다. before는 바꾸기 전 ruleOf(item). 바뀐 규칙은 today부터 적용되고 어제까지는 before로 남는다 */
   function logRuleChange(item, before, today) {
     if (JSON.stringify(before) === JSON.stringify(ruleOf(item))) return;
-    if (item.start_date && item.start_date >= today) return; /* 오늘 추가한 항목은 남길 지난날이 없다 */
+    if (startDateOf(item) >= today) return; /* 오늘 추가한 항목은 남길 지난날이 없다 */
     var until = StudyCheckCore.addDays(today, -1);
     var log = Array.isArray(item.rule_log) ? item.rule_log.slice() : [];
     if (log.length && log[log.length - 1].until >= until) return; /* 오늘 이미 바꿨다 — 어제까지의 규칙은 남아 있다 */
@@ -1540,7 +1554,7 @@ var StudyCheckRewards = (function () {
       if (r.item_id === item.id && r.child_id === item.child_id && r.date < today && isItemDoneOn([r], item.child_id, item, r.date)) done[r.date] = true;
     });
     var doneDates = Object.keys(done).sort();
-    if (item.start_date && item.start_date >= today && !doneDates.length) return null;
+    if (startDateOf(item) >= today && !doneDates.length) return null;
     var wasRequired = [item].concat(Array.isArray(item.rule_log) ? item.rule_log : []).some(function (x) {
       return ruleOf(x).required && ruleOf(x).active;
     });
@@ -1577,7 +1591,7 @@ var StudyCheckRewards = (function () {
     var anyDone = false;
     for (var i = 0; i < reqs.length; i++) {
       if (isItemDoneOn(records, childId, reqs[i], date)) { anyDone = true; continue; }
-      if (reqs[i].start_date && date < reqs[i].start_date) continue; /* 추가하기 전 날짜는 안 했어도 막지 않는다 */
+      if (date < startDateOf(reqs[i])) continue; /* 추가하기 전 날짜는 안 했어도 막지 않는다 */
       return false;
     }
     return anyDone;
@@ -1697,6 +1711,7 @@ var StudyCheckRewards = (function () {
     LEVEL_STEPS: LEVEL_STEPS,
     isRequiredItem: isRequiredItem,
     isItemDoneOn: isItemDoneOn,
+    startDateOf: startDateOf,
     ruleOf: ruleOf,
     ruleOn: ruleOn,
     logRuleChange: logRuleChange,
