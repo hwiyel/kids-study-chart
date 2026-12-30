@@ -1,7 +1,7 @@
 """Kids Study Chart — 개인 서버용 동기화 백엔드 (Flask + SQLite).
 
 - public/index.html 정적 서빙
-- GET  /api/health  -> {"ok": true}
+- GET  /api/health  -> {"ok": true}, DB를 열 수 없거나 kv 테이블이 없으면 503 {"ok": false}
 - GET  /api/state   -> {"ok": true, "state": {key: value, ...}, "pin_is_default": bool}
                         (sc_* 키만 반환하고 parent_pin·_server_* 내부 키는 절대 내려보내지 않는다)
 - PUT  /api/state   -> 요청 JSON의 키-값을 kv 테이블에 upsert (값이 null이면 삭제)
@@ -27,6 +27,7 @@ import secrets
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import BadRequest, RequestEntityTooLarge, UnsupportedMediaType
@@ -258,6 +259,19 @@ def favicon():
 
 @app.get("/api/health")
 def health():
+    """DB 파일을 열 수 있고 kv 테이블이 있는지 확인한다(읽기만 하므로 디스크 꽉 참은 잡지 못한다).
+
+    없는 DB를 새로 만들어 장애를 가리지 않도록 connect()·ensure_db() 대신 mode=rw로 연다.
+    """
+    try:
+        conn = sqlite3.connect(Path(_abs_db_path()).as_uri() + "?mode=rw", uri=True, timeout=5)
+        try:
+            conn.execute("SELECT 1 FROM kv LIMIT 1").fetchone()
+        finally:
+            conn.close()
+    except Exception:
+        app.logger.exception("Health check failed")
+        return jsonify({"ok": False}), 503
     return jsonify({"ok": True})
 
 

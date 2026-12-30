@@ -1803,11 +1803,18 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function readLocalFlag(k) { try { return rawStorage.getItem(k); } catch (e) { return null; } }
   function writeLocalFlag(k, v) { try { rawStorage.setItem(k, v); } catch (e) { /* ignore */ } }
 
+  /* 서버와 맞추는 키는 store가 쓰는 키뿐이다(store.keys에서 만들어 새 키가 생겨도 빠지지 않는다).
+     그 밖의 sc_* 키(예전 sc_goals, 브라우저 전용 키)는 비교·적용·삭제·전송하지 않는다. */
+  function isSyncKey(k) {
+    if (!k) return false;
+    if (k.indexOf(store.keys.rec) === 0) return true;
+    return Object.keys(store.keys).some(function (name) { return name !== 'rec' && store.keys[name] === k; });
+  }
   function scKeys() {
     var keys = [];
     for (var i = 0; i < rawStorage.length; i++) {
       var k = rawStorage.key(i);
-      if (k && k.indexOf('sc_') === 0) keys.push(k);
+      if (isSyncKey(k)) keys.push(k);
     }
     return keys;
   }
@@ -1857,7 +1864,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       if (!Object.prototype.hasOwnProperty.call(state, k)) { try { rawStorage.removeItem(k); } catch (e) { /* ignore */ } }
     });
     Object.keys(state).forEach(function (k) {
-      if (k.indexOf('sc_') !== 0) return;
+      if (!isSyncKey(k)) return;
       var v = state[k];
       var raw = (typeof v === 'string') ? v : JSON.stringify(v);
       try { rawStorage.setItem(k, raw); } catch (e) { /* ignore */ }
@@ -1953,7 +1960,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         var st = stateFromResponse(j);
         if (!st || sync.pushing || Object.keys(sync.dirty).length) return;
         var incoming = {};
-        Object.keys(st).forEach(function (k) { if (k.indexOf('sc_') === 0) incoming[k] = st[k]; });
+        Object.keys(st).forEach(function (k) { if (isSyncKey(k)) incoming[k] = st[k]; });
         if (sameState(localSnapshot(), incoming)) return;
         applyServerState(incoming);
         db = loadDb();
@@ -5004,7 +5011,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       if (typeof pinIsDefault === 'boolean') pinInfo.is_default = pinIsDefault;
       pinInfo.locked_offline = false;
       writeLocalFlag(PIN_SERVER_MARK, '1');
-      var hasAny = Object.keys(serverState).some(function (k) { return k.indexOf('sc_') === 0; });
+      var hasAny = Object.keys(serverState).some(isSyncKey);
       if (hasAny) {
         applyServerState(serverState);
         stripServerLocalPin();
