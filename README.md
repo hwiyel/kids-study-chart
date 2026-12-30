@@ -72,7 +72,7 @@ DB_PATH=./data/study_chart.db gunicorn -w 2 -b 0.0.0.0:8090 server:app
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
 | `GET` | `/` | 앱 페이지(`public/index.html`) |
-| `GET` | `/api/health` | 상태 확인 → `{"ok": true}` |
+| `GET` | `/api/health` | 상태 확인 → `{"ok": true}`. DB 파일을 열 수 없거나 테이블이 없으면 `503`과 `{"ok": false}`(새로 설치한 뒤 앱을 한 번 열기 전에도 503) |
 | `GET` | `/api/state` | 앱 상태(`sc_*` 키만) → `{"ok": true, "state": {키: 값, ...}, "pin_is_default": bool}`. `parent_pin`·`_server_*` 내부 키는 내려주지 않습니다. |
 | `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N}`. `sc_*` 외 키는 400 `reserved key`, `sc_settings.parent_pin`은 저장하지 않습니다(PIN은 `/api/pin/change`로만 변경). |
 | `POST` | `/api/pin/verify` | `{"pin": "1234"}` → `{"ok": true, "valid": true/false}`. 서버 해시(또는 아직 안 바꿨으면 기본 `0000`)와 비교 |
