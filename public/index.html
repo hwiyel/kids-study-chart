@@ -656,6 +656,11 @@
   .lv-chip{font-family:Pretendard,system-ui,sans-serif;font-size:12px;font-weight:800;background:var(--k-accent);color:var(--k-accent-ink);border-radius:999px;padding:2px 9px;line-height:1.5;white-space:nowrap}
   .kbar-sub{height:10px;margin-top:8px}
   .dash-sub{font-size:12px;font-weight:700;color:var(--k-head-sub);margin-top:7px;line-height:1.35}
+  .dash-stars{appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 14px;text-align:left}
+  .dash-stars:active{transform:translateY(2px)}
+  .dash-stars-k{font-size:12px;font-weight:800;color:var(--k-head-sub);flex:none}
+  .dash-stars-n{font-size:18px;font-weight:800;line-height:1.2;flex:1;min-width:0;color:var(--k-head)}
+  .dash-stars-go{display:inline-flex;align-items:center;gap:2px;font-size:13px;font-weight:800;color:var(--k-accent);flex:none;white-space:nowrap}
 
   /* 보상 상점 버튼 */
   .kid-shop{appearance:none;-webkit-appearance:none;display:flex;align-items:center;gap:10px;width:100%;min-height:60px;padding:8px 14px 8px 16px;margin:0 0 12px;border-radius:20px;
@@ -787,6 +792,15 @@
   .shop-hist-st{font-size:12px;font-weight:800;color:var(--k-sub);white-space:nowrap}
   .shop-hist-st.approved{color:#166F40}
   .sheet.kid-sheet .empty{color:var(--k-sub)}
+
+  /* 별 적립 히스토리 */
+  .star-hist{display:flex;flex-direction:column}
+  .star-hist-month{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:800;color:var(--k-sub);padding:12px 2px 6px}
+  .star-hist-row{display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px dashed var(--k-track);min-width:0}
+  .star-hist-n{display:flex;flex-direction:column;align-items:flex-end;flex:none;white-space:nowrap}
+  .star-hist-n b{font-size:17px;font-weight:800;line-height:1.25}
+  .star-hist-n span{font-size:12px;font-weight:700;color:var(--k-sub);line-height:1.4}
+  .star-hist-more{width:100%;margin-top:12px}
 
   /* 내 세계 고르기 시트 */
   .theme-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -1533,6 +1547,24 @@ var StudyCheckRewards = (function () {
   function todayEarned(records, items, childId, date, bonusPoints) {
     return (isDayRequiredDone(records, items, childId, date) ? DAILY_REQUIRED_POINTS : 0) + bonusOn(bonusPoints, childId, date);
   }
+  /* 별 적립 히스토리 — 별이 쌓인 날만 최근 날짜부터.
+     daily: 필수 완료 +10, bonus: 그날 받은 칭찬 별, stars: 그날 합계, total: 그날까지의 누적 별.
+     earnedFor와 같은 기준으로 세므로 맨 위 total이 누적 별과 같다. */
+  function starHistory(records, items, childId, bonusPoints) {
+    var seen = {}, dates = [];
+    function addDate(d) { if (d && !seen[d]) { seen[d] = true; dates.push(d); } }
+    uniqueDatesForChild(records, childId).forEach(addDate);
+    (bonusPoints || []).forEach(function (b) { if (b && b.child_id === childId) addDate(b.date); });
+    var total = 0, out = [];
+    dates.sort().forEach(function (d) {
+      var daily = isDayRequiredDone(records, items, childId, d) ? DAILY_REQUIRED_POINTS : 0;
+      var bonus = bonusOn(bonusPoints, childId, d);
+      if (!daily && !bonus) return;
+      total += daily + bonus;
+      out.push({ date: d, daily: daily, bonus: bonus, stars: daily + bonus, total: total });
+    });
+    return out.reverse();
+  }
   /* 가족 공동 목표 — 각 아이가 모은 점수의 합 */
   function familyEarned(records, items, bonusPoints) {
     var seen = {}, sum = 0;
@@ -1601,6 +1633,7 @@ var StudyCheckRewards = (function () {
     bonusOn: bonusOn,
     earnedFor: earnedFor,
     todayEarned: todayEarned,
+    starHistory: starHistory,
     familyEarned: familyEarned,
     spentFor: spentFor,
     pendingCostFor: pendingCostFor,
@@ -3563,6 +3596,70 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     return ov;
   }
 
+  /* 별 적립 히스토리 — 아이 화면의 누적 별을 누르면 열린다. 별이 쌓인 날을 달별로 묶어 최근 날짜부터 보여 준다 */
+  var STAR_HISTORY_PAGE = 30;
+  function openStarHistory(child) {
+    var ov = openSheet(function (sheet, ctx) {
+      sheet.classList.add('kid-sheet');
+      sheet.setAttribute('data-testid', 'star-history');
+      sheet.appendChild(sheetHeader('⭐ 별 적립 히스토리', ctx, child.name + '의 별이 쌓인 날이에요'));
+      var st = childStats(child.id);
+      sheet.appendChild(h('div', { class: 'shop-bal' },
+        h('div', null,
+          h('div', { class: 'shop-bal-k', text: '누적 별' }),
+          h('div', { class: 'shop-bal-n', attrs: { 'data-testid': 'star-history-total' } }, h('span', { text: '⭐ ' }), String(st.earned))
+        ),
+        st.spent > 0 ? h('div', { class: 'shop-wait', attrs: { 'data-testid': 'star-history-spent' }, text: '쓴 별 ' + st.spent + ' · 남은 별 ' + st.balance }) : null
+      ));
+      var rows = R.starHistory(db.records, db.items, child.id, db.bonus);
+      if (!rows.length) {
+        sheet.appendChild(h('div', { class: 'empty', text: '아직 쌓인 별이 없어요. 오늘 필수 할 일을 다 하면 +10점이에요!' }));
+        return;
+      }
+      var box = h('div', { class: 'star-hist' });
+      sheet.appendChild(box);
+      var shown = 0, lastMonth = '';
+      function appendRows() {
+        rows.slice(shown, shown + STAR_HISTORY_PAGE).forEach(function (r) {
+          var month = r.date.slice(0, 7);
+          if (month !== lastMonth) {
+            lastMonth = month;
+            var ym = monthOf(r.date);
+            var monthStars = rows.reduce(function (a, x) { return a + (x.date.slice(0, 7) === month ? x.stars : 0); }, 0);
+            box.appendChild(h('div', { class: 'star-hist-month', attrs: { 'data-month': month } },
+              h('span', { text: ym.y + '년 ' + ym.m + '월' }),
+              h('span', { text: '⭐ +' + monthStars })
+            ));
+          }
+          var why = [];
+          if (r.daily) why.push('필수 할 일 완료 +' + r.daily);
+          if (r.bonus) why.push('칭찬 별 +' + r.bonus);
+          box.appendChild(h('div', { class: 'star-hist-row', attrs: { 'data-date': r.date } },
+            h('div', { class: 'shop-info' },
+              h('div', { class: 'shop-name', text: C.fmtDayLabel(r.date) + (r.date === today ? ' · 오늘' : '') }),
+              h('div', { class: 'shop-cost', text: why.join(' · ') })
+            ),
+            h('div', { class: 'star-hist-n' },
+              h('b', { text: '+' + r.stars }),
+              h('span', { text: '누적 ' + r.total })
+            )
+          ));
+        });
+        shown = Math.min(rows.length, shown + STAR_HISTORY_PAGE);
+      }
+      appendRows();
+      if (shown < rows.length) {
+        var more = h('button', { class: 'shop-req star-hist-more', attrs: { type: 'button', 'data-testid': 'star-history-more' }, on: { click: function () {
+          appendRows();
+          if (shown >= rows.length) more.remove();
+        } } }, '더 보기');
+        sheet.appendChild(more);
+      }
+    });
+    ov.overlay.classList.add('t-' + themeOfChild(child.id));
+    return ov;
+  }
+
   function openRewardShop(child) {
     var tk = themeOfChild(child.id);
     var T = THEMES[tk];
@@ -3966,6 +4063,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       h('div', { class: 'dash-sub', attrs: { 'data-testid': 'kid-level-left' }, text: lv.next === null ? '최고 랭크 달성! 🌟' : ('다음 랭크까지 ⭐ ' + lv.toNext) })
     );
     dash.appendChild(h('div', { class: 'dash-duo' }, progressCard, levelCard));
+    dash.appendChild(h('button', {
+      class: 'dash-card dash-stars',
+      attrs: { type: 'button', 'data-testid': 'kid-total-stars', 'data-role': 'open-star-history', 'aria-label': '누적 별 ' + st.earned + '개, 적립 히스토리 보기' },
+      on: { click: function () { openStarHistory(child); } }
+    },
+      h('span', { class: 'dash-stars-k', text: '누적 별' }),
+      h('b', { class: 'dash-stars-n', text: '⭐ ' + st.earned }),
+      h('span', { class: 'dash-stars-go' }, '히스토리', ic('chevron-right', 16))
+    ));
     if (isFamilyGoalOn()) {
       dash.appendChild(h('div', { class: 'dash-card dash-family' },
         h('div', { class: 'dash-k' }, h('span', { attrs: { 'aria-hidden': 'true' }, text: fam.emoji + ' ' }), '가족 목표'),
