@@ -8,3 +8,6 @@ __pycache__
 .env
 .venv
 README.md
+node_modules
+.pytest_cache
+tests
