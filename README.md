@@ -159,6 +159,30 @@ server {
 
 ---
 
+## 테스트
+
+별 적립·지난 별 보존·별 적립 히스토리와 서버의 저장·불러오기를 확인합니다. Python 3와 Node.js 22 이상이 필요하고, 처음 한 번 준비합니다.
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+npm ci
+```
+
+그다음부터는 한 줄이면 됩니다.
+
+```bash
+npm test
+```
+
+- `tests/test_server.py` — `server.py` API(저장·삭제·거부·재시작·PIN)
+- `tests/stars.test.js` · `tests/storage.test.js` — `public/index.html` 안의 계산·저장 로직을 그대로 꺼내 실행
+- `tests/app.test.js` — 화면을 가상 브라우저(jsdom)로 열고 임시 서버에 이어, 버튼을 누른 결과를 확인
+- 임시 폴더의 DB와 지어낸 데이터만 쓰므로 `./data`의 기록은 건드리지 않습니다. 테스트용 패키지는 앱이나 Docker 이미지에 들어가지 않습니다.
+- `main`에 올리거나 PR을 열면 GitHub Actions(`.github/workflows/test.yml`)가 같은 명령을 실행합니다.
+
+---
+
 ## 프로젝트 구조
 
 ```text
@@ -166,7 +190,10 @@ server {
 ├── public/
 │   └── index.html        # 프론트엔드 (단일 파일, 외부 의존성 없음)
 ├── server.py             # Flask + SQLite 동기화 API
+├── tests/                # 자동 테스트 (별 계산 · 저장 · 화면 · 서버)
 ├── requirements.txt      # flask>=3.0, gunicorn>=21.0
+├── requirements-dev.txt  # 테스트용 pytest
+├── package.json          # 테스트용 jsdom (앱은 쓰지 않음)
 ├── Dockerfile            # python:3.12-slim, 포트 8090
 ├── docker-compose.yml    # 18090:8090, ./data:/data, TZ=Asia/Seoul
 ├── .gitignore

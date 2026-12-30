@@ -1,0 +1,173 @@
+'use strict';
+/* 진짜 화면(jsdom)과 진짜 server.py를 이어서, 누른 것이 별·히스토리·서버에 맞게 남는지 본다 */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { startServer, openApp, until, loadLogic } = require('./helpers');
+
+const { C } = loadLogic();
+const NOW = '2026-03-18T10:00:00+09:00'; // 수요일
+const TOMORROW = '2026-03-19T10:00:00+09:00';
+const TODAY = '2026-03-18';
+const childId = 'k1';
+
+/* 39일 연속 필수(매일 a·p, 토요일 sat)를 해냈고 칭찬 별 1개, 쓴 별 120개인 집.
+   opt(선택)와 idle(꺼 둔 필수)은 한 번도 안 했다 — 지난 규칙이 안 남으면 opt·idle을 필수로 켜는 순간 지난 별이 사라진다 */
+function family() {
+  const item = (id, more) => ({ id, child_id: childId, name: '항목 ' + id, type: 'repeat', required: true, weekdays: [], active: true, ...more });
+  const state = {
+    sc_seeded: '1',
+    sc_children: [{ id: childId, name: '첫째', color: '#3B6FD8', sort_order: 0 }],
+    sc_items: [item('a', { sort_order: 0 }), item('opt', { required: false, sort_order: 1 }), item('p', { type: 'progress', unit: '쪽', sort_order: 2 }),
+      item('sat', { weekdays: [6], sort_order: 3 }), item('idle', { active: false, sort_order: 4 })],
+    sc_settings: { week_start_day: 1, reward_shop_enabled: true, family_goal_enabled: true },
+    sc_bonus_points: [{ id: 'b1', child_id: childId, date: '2026-03-10', delta: 1, created_at: '2026-03-10T00:00:00.000Z' }],
+    sc_reward_reqs: [{ id: 'q1', child_id: childId, reward_id: 'x', reward_name: '간식', cost: 120, status: 'approved', created_at: '2026-03-10T00:00:00.000Z' }]
+  };
+  for (let n = 1; n <= 39; n++) {
+    const date = C.addDays(TODAY, -n);
+    state['sc_rec_' + date] = (C.dow(date) === 6 ? ['a', 'p', 'sat'] : ['a', 'p']).map((id) => ({ id: id + n, child_id: childId, item_id: id, date, status: 'done', progress_to: id === 'p' ? 100 - n : null }));
+  }
+  return state;
+}
+
+/* 테스트가 중간에 실패해도 화면을 닫아 실행이 멈춰 있지 않게 한다 */
+async function openForTest(t, opts) {
+  const app = await openApp(opts);
+  t.after(() => { app.close(); assert.deepEqual(app.errors, [], '화면 오류'); });
+  return app;
+}
+
+async function withFamily(t) {
+  const server = await startServer();
+  t.after(() => server.stop());
+  await server.put(family());
+  return {
+    server,
+    open: (now = NOW) => openForTest(t, { server, childId, now })
+  };
+}
+
+test('아이가 필수를 다 체크하면 별이 쌓이고, 다른 기기에서도 똑같이 보인다', async (t) => {
+  const { open } = await withFamily(t);
+  const app = await open();
+  const before = app.stars();
+  assert.deepEqual([before.total, before.level, before.streak, before.today], [391, 'Lv 4', '🔥 39일 연속', '⭐ 오늘 +0']);
+  assert.equal(before.history.length, 39);
+
+  app.check('a');
+  assert.equal(app.stars().total, 391, '하나만 하면 아직 별이 없다');
+  app.check('p');
+  const after = app.stars();
+  assert.deepEqual([after.total, after.streak, after.today], [401, '🔥 40일 연속', '⭐ 오늘 +10']);
+  assert.deepEqual(after.history, [TODAY + ' | 필수 할 일 완료 +10 | +10누적 401', ...before.history]);
+
+  await app.saved();
+  const other = await open();
+  assert.deepEqual(other.stars(), after);
+
+  app.check('a'); // 한 번 더 누르면 풀린다
+  assert.deepEqual(app.stars(), before);
+  await app.saved();
+  assert.deepEqual((await open()).stars(), before);
+});
+
+test('부모가 준 칭찬 별이 히스토리에 쌓이고 되돌릴 수 있다', async (t) => {
+  const { open } = await withFamily(t);
+  const app = await open();
+  const before = app.stars();
+  await app.toParent('today');
+  app.click(app.id('praise-add-k1'));
+  app.click(app.id('praise-add-k1'));
+  app.click(app.id('praise-undo-k1'));
+  await app.saved();
+  app.toChild();
+  const after = app.stars();
+  assert.equal(after.total, before.total + 1);
+  assert.equal(after.history[0], TODAY + ' | 칭찬 별 +1 | +1누적 392');
+  assert.deepEqual((await open()).stars(), after);
+});
+
+const toggle = (app, id) => app.click(`[data-role="toggle-active"][data-item-id="${id}"]`);
+const PARENT_EDITS = {
+  '필수 항목 추가': (app) => {
+    app.click(app.id('add-item-k1'));
+    app.$('[aria-label="항목 이름"]').value = '새 항목';
+    app.click(app.id('item-save'));
+  },
+  '선택을 필수로': (app) => app.editItem('opt', () => app.click('[data-required="true"]')),
+  '필수를 모두 선택으로': (app) => ['a', 'p', 'sat'].forEach((id) => app.editItem(id, () => app.click('[data-required="false"]'))),
+  '토요일 항목에 수요일 추가': (app) => app.editItem('sat', () => app.click('[data-weekday="3"]')),
+  '필수를 모두 끄기': (app) => ['a', 'p', 'sat'].forEach((id) => toggle(app, id)),
+  '꺼 둔 필수 켜기': (app) => toggle(app, 'idle'),
+  '하나 삭제': (app) => app.deleteItem('p'),
+  '전부 삭제': (app) => ['a', 'opt', 'p', 'sat', 'idle'].forEach((id) => app.deleteItem(id))
+};
+for (const [name, edit] of Object.entries(PARENT_EDITS)) {
+  test('부모가 항목을 바꿔도 지난 별은 그대로다: ' + name, async (t) => {
+    const { open } = await withFamily(t);
+    const app = await open();
+    const before = app.stars();
+    await app.toParent('manage');
+    edit(app);
+    await app.saved();
+    app.toChild();
+    assert.deepEqual(app.stars(), before);
+    assert.deepEqual((await open()).stars(), before, '새로 연 기기');
+    assert.deepEqual((await open(TOMORROW)).stars().history, before.history, '다음 날');
+  });
+}
+
+for (const key of ['sc_removed_items', 'sc_items']) {
+  test(`삭제하다 ${key} 저장에 실패하면 기록과 별을 지우지 않는다`, async (t) => {
+    const { server, open } = await withFamily(t);
+    const app = await open();
+    const before = app.stars();
+    await app.toParent('manage');
+    const proto = app.window.Storage.prototype;
+    const setItem = proto.setItem;
+    proto.setItem = function (k, v) { if (k === key) throw new Error('QuotaExceededError'); return setItem.call(this, k, v); };
+    ['a', 'p', 'sat'].forEach((id) => app.deleteItem(id));
+    proto.setItem = setItem;
+    app.toChild();
+    assert.deepEqual(app.stars(), before);
+    await app.saved();
+    assert.equal((await server.state()).sc_items.length, 5);
+    assert.deepEqual((await open()).stars(), before);
+  });
+}
+
+test('서버가 잠시 끊겨도 체크한 것이 나중에 저장된다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const app = await open();
+  app.net.down = true;
+  app.check('a');
+  app.check('p');
+  await until(() => app.net.failedPuts > 0, '저장 시도');
+  assert.equal((await server.state())['sc_rec_' + TODAY], undefined);
+  app.net.down = false;
+  await app.saved();
+  assert.equal((await open()).stars().total, 401);
+});
+
+test('서버 없이 써도 다시 열면 별이 남아 있다', async (t) => {
+  const local = {};
+  for (const [k, v] of Object.entries(family())) local[k] = typeof v === 'string' ? v : JSON.stringify(v);
+  const app = await openForTest(t, { local, childId, now: NOW });
+  app.check('a');
+  app.check('p');
+  const after = app.stars();
+  assert.equal(after.total, 401);
+  const again = await openForTest(t, { local: app.localState(), childId, now: NOW });
+  assert.deepEqual(again.stars(), after);
+});
+
+test('처음 켠 서버에는 예시 데이터가 채워진다', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const app = await openForTest(t, { server, childId: 'c_first', now: NOW });
+  await app.saved();
+  const state = await server.state();
+  assert.deepEqual(state.sc_children.map((c) => c.id), ['c_first', 'c_second']);
+  assert.equal(state.sc_items.length, 6);
+  assert.ok(!('parent_pin' in state.sc_settings));
+});
