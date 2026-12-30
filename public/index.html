@@ -1242,7 +1242,8 @@ var StudyCheckCore = (function () {
       family: 'sc_family_goal',
       sound: 'sc_kid_sound',
       bonus: 'sc_bonus_points',
-      dayOffs: 'sc_day_offs'
+      dayOffs: 'sc_day_offs',
+      removed: 'sc_removed_items'
     };
     function getJSON(key, fb) {
       try {
@@ -1303,9 +1304,14 @@ var StudyCheckCore = (function () {
       /* 쉬는 날(가족 공통) — 없으면 빈 객체로만 읽고 저장하지 않는다(기존 데이터 보존) */
       var dayOffs = getJSON(K.dayOffs, null);
       if (!dayOffs || typeof dayOffs !== 'object' || Array.isArray(dayOffs)) dayOffs = {};
+      /* 삭제한 항목의 별 계산용 흔적 — 없으면 빈 배열로만 읽는다 */
+      var removed = getJSON(K.removed, []);
+      if (!Array.isArray(removed)) removed = [];
+      removed = removed.filter(function (it) { return it && typeof it === 'object' && it.id && it.child_id; });
       return {
         children: children,
         items: items,
+        removed: removed,
         settings: settings,
         records: records,
         seeded: storage.getItem(K.seeded) === '1',
@@ -1336,6 +1342,7 @@ var StudyCheckCore = (function () {
     function saveSound(v) { try { storage.setItem(K.sound, v); } catch (e) { /* ignore */ } }
     function saveBonus(v) { setJSON(K.bonus, v); }
     function saveDayOffs(v) { setJSON(K.dayOffs, v); }
+    function saveRemovedItems(v) { setJSON(K.removed, v); }
     return {
       seedIfNeeded: seedIfNeeded,
       loadAll: loadAll,
@@ -1350,6 +1357,7 @@ var StudyCheckCore = (function () {
       saveSound: saveSound,
       saveBonus: saveBonus,
       saveDayOffs: saveDayOffs,
+      saveRemovedItems: saveRemovedItems,
       keys: K
     };
   }
@@ -1383,6 +1391,7 @@ var StudyCheckCore = (function () {
       exported_at: exportedAt || new Date().toISOString(),
       children: data.children || [],
       items: data.items || [],
+      removed_items: data.removed || [],
       daily_records: sortRecords(data.records || [], data.children, data.items),
       settings: exportableSettings(data.settings),
       day_offs: data.dayOffs || {},
@@ -1495,22 +1504,97 @@ var StudyCheckRewards = (function () {
     if (item.type === 'repeat') return !!(rec && rec.status === 'done');
     return StudyCheckCore.isProgressDone(rec);
   }
+  /* ── 항목 규칙의 이력 — 항목을 추가·수정·끄기·삭제해도 지난날의 별이 바뀌지 않게 한다 ──
+     start_date: 항목을 추가한 날. 그 전 날짜에는 이 항목이 없어도 별을 막지 않는다.
+     rule_log: [{ until, required, weekdays, active }] (until 오름차순). date <= until인 날은 그때 규칙으로 센다.
+     removed_on: 삭제한 날(sc_removed_items에만 있음). 그날부터는 세지 않는다.
+     start_date가 없는 예전 항목은 앱이 만든 id에 든 생성 시각으로 추가한 날을 알아낸다(startDateOf).
+     셋 다 알 수 없는 항목은 지금 규칙을 모든 날짜에 쓴다(기존 계산과 같음). */
+  var ID_TIME_MIN = Date.UTC(2026, 0, 1);
+  var idDateCache = {};
+  /* 항목을 추가한 날. 앱이 만든 id는 'it_' + 생성 시각(ms, 36진수 8자리) + 임의 글자라서, 예전 항목도 저장값을 바꾸지 않고 알 수 있다.
+     기본 예시 항목(it_first_read 등)이나 시각으로 볼 수 없는 id는 '' (모름) */
+  function startDateOf(item) {
+    if (item.start_date) return item.start_date;
+    var id = String(item.id || '');
+    if (Object.prototype.hasOwnProperty.call(idDateCache, id)) return idDateCache[id];
+    var m = /^it_([0-9a-z]{8})[0-9a-z]{0,4}$/.exec(id);
+    var ms = m ? parseInt(m[1], 36) : NaN;
+    idDateCache[id] = (ms >= ID_TIME_MIN && ms <= Date.now() + 86400000) ? StudyCheckCore.todaySeoul(ms) : '';
+    return idDateCache[id];
+  }
+  function ruleOf(item) {
+    return {
+      required: isRequiredItem(item),
+      weekdays: StudyCheckCore.normalizeWeekdays(item.weekdays),
+      active: item.active !== false
+    };
+  }
+  function ruleOn(item, date) {
+    var log = Array.isArray(item.rule_log) ? item.rule_log : [];
+    for (var i = 0; i < log.length; i++) {
+      if (log[i] && date <= log[i].until) return ruleOf(log[i]);
+    }
+    return ruleOf(item);
+  }
+  /* 규칙을 바꾼 뒤 부른다. before는 바꾸기 전 ruleOf(item). 바뀐 규칙은 today부터 적용되고 어제까지는 before로 남는다 */
+  function logRuleChange(item, before, today) {
+    if (JSON.stringify(before) === JSON.stringify(ruleOf(item))) return;
+    if (startDateOf(item) >= today) return; /* 오늘 추가한 항목은 남길 지난날이 없다 */
+    var until = StudyCheckCore.addDays(today, -1);
+    var log = Array.isArray(item.rule_log) ? item.rule_log.slice() : [];
+    if (log.length && log[log.length - 1].until >= until) return; /* 오늘 이미 바꿨다 — 어제까지의 규칙은 남아 있다 */
+    log.push({ until: until, required: before.required, weekdays: before.weekdays, active: before.active });
+    item.rule_log = log;
+  }
+  /* 삭제한 항목에서 별 계산에 필요한 것만 남긴다(이름·숫자·메모 없음). 지난 별에 영향이 없던 항목이면 null */
+  function removedItemOf(item, records, today) {
+    var done = {};
+    (records || []).forEach(function (r) {
+      if (r.item_id === item.id && r.child_id === item.child_id && r.date < today && isItemDoneOn([r], item.child_id, item, r.date)) done[r.date] = true;
+    });
+    var doneDates = Object.keys(done).sort();
+    if (startDateOf(item) >= today && !doneDates.length) return null;
+    var wasRequired = [item].concat(Array.isArray(item.rule_log) ? item.rule_log : []).some(function (x) {
+      return ruleOf(x).required && ruleOf(x).active;
+    });
+    if (!wasRequired) return null;
+    var rule = ruleOf(item);
+    var out = { id: item.id, child_id: item.child_id, type: item.type, required: rule.required, weekdays: rule.weekdays, active: rule.active, removed_on: today, done_dates: doneDates };
+    if (item.start_date) out.start_date = item.start_date;
+    if (Array.isArray(item.rule_log) && item.rule_log.length) out.rule_log = item.rule_log;
+    return out;
+  }
+  /* 삭제한 항목의 완료 날짜를 별 계산용 기록으로 되돌린다 */
+  function removedRecords(removed) {
+    var out = [];
+    (removed || []).forEach(function (it) {
+      (it.done_dates || []).forEach(function (d) {
+        out.push({ date: d, child_id: it.child_id, item_id: it.id, status: 'done', progress_to: null });
+      });
+    });
+    return out;
+  }
   function requiredItemsOn(items, childId, date) {
     return (items || []).filter(function (it) {
-      if (it.child_id !== childId || it.active === false) return false;
-      if (!isRequiredItem(it)) return false;
+      if (it.child_id !== childId) return false;
+      if (it.removed_on && date >= it.removed_on) return false;
+      var rule = ruleOn(it, date);
+      if (!rule.active || !rule.required) return false;
       /* 반복형과 필수 진도형은 고른 요일에만 활성 필수 항목으로 센다 (선택 진도형은 요일 구분 없음) */
-      return StudyCheckCore.appliesOn(it, date);
+      return StudyCheckCore.appliesOn({ type: it.type, required: rule.required, weekdays: rule.weekdays }, date);
     });
   }
   /* 해당 날짜의 활성 필수 항목을 전부 완료했는지 */
   function isDayRequiredDone(records, items, childId, date) {
     var reqs = requiredItemsOn(items, childId, date);
-    if (!reqs.length) return false;
+    var anyDone = false;
     for (var i = 0; i < reqs.length; i++) {
-      if (!isItemDoneOn(records, childId, reqs[i], date)) return false;
+      if (isItemDoneOn(records, childId, reqs[i], date)) { anyDone = true; continue; }
+      if (date < startDateOf(reqs[i])) continue; /* 추가하기 전 날짜는 안 했어도 막지 않는다 */
+      return false;
     }
-    return true;
+    return anyDone;
   }
   function uniqueDatesForChild(records, childId) {
     var seen = {}, dates = [];
@@ -1627,6 +1711,12 @@ var StudyCheckRewards = (function () {
     LEVEL_STEPS: LEVEL_STEPS,
     isRequiredItem: isRequiredItem,
     isItemDoneOn: isItemDoneOn,
+    startDateOf: startDateOf,
+    ruleOf: ruleOf,
+    ruleOn: ruleOn,
+    logRuleChange: logRuleChange,
+    removedItemOf: removedItemOf,
+    removedRecords: removedRecords,
     requiredItemsOn: requiredItemsOn,
     isDayRequiredDone: isDayRequiredDone,
     bonusTotal: bonusTotal,
@@ -1858,7 +1948,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function loadDb() {
     var d = store.loadAll();
     return {
-      children: d.children, items: d.items, settings: d.settings, records: d.records,
+      children: d.children, items: d.items, removed: d.removed || [], settings: d.settings, records: d.records,
       themes: d.themes || {}, rewards: d.rewards || null, reqs: d.reqs || [], family: d.family || null, sound: d.sound,
       bonus: d.bonus || [], dayOffs: (d.dayOffs && typeof d.dayOffs === 'object' && !Array.isArray(d.dayOffs)) ? d.dayOffs : {}
     };
@@ -2946,7 +3036,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       class: 'switch-wrap small',
       attrs: { type: 'button', role: 'switch', 'aria-checked': item.active ? 'true' : 'false', 'aria-label': item.name + ' 사용 ' + (item.active ? '끄기' : '켜기'), 'data-role': 'toggle-active', 'data-item-id': item.id },
       on: { click: function () {
+        var before = R.ruleOf(item);
         item.active = !item.active;
+        R.logRuleChange(item, before, C.todaySeoul());
         store.saveItems(db.items);
         toast(item.active ? item.name + ' 항목을 켰어요' : item.name + ' 항목을 껐어요');
         render();
@@ -3146,6 +3238,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         db.children = db.children.filter(function (c) { return c.id !== child.id; });
         db.children.slice().sort(function (a, b) { return (a.sort_order || 0) - (b.sort_order || 0); }).forEach(function (c, i) { c.sort_order = i; });
         db.items = db.items.filter(function (it) { return it.child_id !== child.id; });
+        db.removed = db.removed.filter(function (it) { return it.child_id !== child.id; });
         db.records = (db.records || []).filter(function (r) { return r.child_id !== child.id; });
         db.reqs = (db.reqs || []).filter(function (q) { return q.child_id !== child.id; });
         db.bonus = (db.bonus || []).filter(function (b) { return b.child_id !== child.id; });
@@ -3155,6 +3248,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         }
         store.saveChildren(db.children);
         store.saveItems(db.items);
+        store.saveRemovedItems(db.removed);
         store.saveReqs(db.reqs);
         store.saveBonus(db.bonus);
         persistAllRecords();
@@ -3165,6 +3259,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
   }
   function deleteItemFully(item) {
+    var trace = R.removedItemOf(item, db.records, C.todaySeoul());
+    if (trace) {
+      db.removed = db.removed.concat([trace]);
+      store.saveRemovedItems(db.removed);
+    }
     db.items = db.items.filter(function (it) { return it.id !== item.id; });
     db.records = (db.records || []).filter(function (r) { return r.item_id !== item.id; });
     store.saveItems(db.items);
@@ -3276,6 +3375,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   }
 
   /* ---------- 별 계산·보상 요청 ---------- */
+  /* 별·연속 달성은 삭제한 항목의 흔적까지 합쳐서 센다 — 할 일 목록·주간표·달력은 db.items/db.records를 그대로 쓴다 */
+  function starItems() { return db.items.concat(db.removed); }
+  function starRecords() { return db.records.concat(R.removedRecords(db.removed)); }
   function reqsSorted() {
     return (db.reqs || []).slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
   }
@@ -3287,7 +3389,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     });
   }
   function childStats(childId) {
-    var earned = R.earnedFor(db.records, db.items, childId, db.bonus);
+    var earned = R.earnedFor(starRecords(), starItems(), childId, db.bonus);
     var spent = R.spentFor(db.reqs, childId);
     var pending = R.pendingCostFor(db.reqs, childId);
     return { earned: earned, spent: spent, pending: pending, balance: R.balanceOf(earned, spent), spendable: R.spendableOf(earned, spent, pending) };
@@ -3494,7 +3596,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function renderManageFamilyGoal() {
     var f = familyGoal();
     var fgOn = isFamilyGoalOn();
-    var total = R.familyEarned(db.records, db.items, db.bonus);
+    var total = R.familyEarned(starRecords(), starItems(), db.bonus);
     var pct = Math.max(0, Math.min(100, Math.round(total / f.target * 100)));
     var card = h('section', { class: 'card', attrs: { 'data-testid': 'manage-family-goal' } });
     card.appendChild(h('div', { class: 'card-title-row' },
@@ -3611,7 +3713,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         ),
         st.spent > 0 ? h('div', { class: 'shop-wait', attrs: { 'data-testid': 'star-history-spent' }, text: '쓴 별 ' + st.spent + ' · 남은 별 ' + st.balance }) : null
       ));
-      var rows = R.starHistory(db.records, db.items, child.id, db.bonus);
+      var rows = R.starHistory(starRecords(), starItems(), child.id, db.bonus);
       if (!rows.length) {
         sheet.appendChild(h('div', { class: 'empty', text: '아직 쌓인 별이 없어요. 오늘 필수 할 일을 다 하면 +10점이에요!' }));
         return;
@@ -3941,7 +4043,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var all = items.length > 0 && items.every(function (it) { return R.isItemDoneOn(db.records, child.id, it, date); });
     /* 별은 그날 필수 항목을 전부 완료했을 때 한 번만 +10점.
        이 체크가 마지막 필수 항목을 채운 경우에만 오늘 별에 +10이 붙고, 선택 항목에는 별 표기를 붙이지 않는다. */
-    var reqAllDone = R.isRequiredItem(item) && R.isDayRequiredDone(db.records, db.items, child.id, date);
+    var reqAllDone = R.isRequiredItem(item) && R.isDayRequiredDone(starRecords(), starItems(), child.id, date);
     /* 축포는 그날의 필수 항목을 모두 채운 순간에 터진다 — 선택 항목이 남아 있어도 터지고,
        이미 필수 100%인 뒤 선택 항목을 더 체크할 때는 다시 터지지 않는다.
        필수 항목이 없는 날에는 선택 항목까지 전부 채웠을 때만 기존처럼 모두 완료 축하.
@@ -3992,7 +4094,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var ctk = themeOfChild(ch.id), CT = THEMES[ctk];
       var on = !!(child && child.id === ch.id);
       var st = childStats(ch.id);
-      var stk = R.streak(db.records, ch.id, today, db.items, db.dayOffs);
+      var stk = R.streak(starRecords(), ch.id, today, starItems(), db.dayOffs);
       picker.appendChild(h('button', {
         class: 'kid t-' + ctk + (on ? ' on' : ''),
         attrs: { type: 'button', 'aria-pressed': on ? 'true' : 'false', 'data-child': ch.id, 'data-testid': 'kid-pick-' + ch.id },
@@ -4034,12 +4136,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       if (R.isItemDoneOn(db.records, child.id, item, date)) allDoneCount++;
     });
     var st = childStats(child.id);
-    var streak = R.streak(db.records, child.id, date, db.items, db.dayOffs);
-    var todayStars = R.todayEarned(db.records, db.items, child.id, date, db.bonus);
+    var streak = R.streak(starRecords(), child.id, date, starItems(), db.dayOffs);
+    var todayStars = R.todayEarned(starRecords(), starItems(), child.id, date, db.bonus);
     var lv = R.levelInfo(st.earned);
     var lvTitle = T.levelTitles[Math.min(lv.idx, T.levelTitles.length - 1)];
     var fam = familyGoal();
-    var famTotal = R.familyEarned(db.records, db.items, db.bonus);
+    var famTotal = R.familyEarned(starRecords(), starItems(), db.bonus);
     var famPct = Math.max(0, Math.min(100, Math.round(famTotal / fam.target * 100)));
     var pctDone = total ? Math.round(doneCount / total * 100) : 0;
 
@@ -4561,10 +4663,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         if (timerVal > 0) it.timer_minutes = timerVal;
         else delete it.timer_minutes;
       }
+      var changeDay = C.todaySeoul();
+      var ruleBefore = isNew ? null : R.ruleOf(item);
       if (type === 'repeat') {
         var wd = C.normalizeWeekdays(weekdays);
         if (isNew) {
-          var newRep = { id: uid('it'), child_id: child.id, name: name, type: 'repeat', required: isReq, weekdays: wd, active: true, sort_order: nextSortOrder(child.id) };
+          var newRep = { id: uid('it'), child_id: child.id, name: name, type: 'repeat', required: isReq, weekdays: wd, active: true, start_date: changeDay, sort_order: nextSortOrder(child.id) };
           applyTimer(newRep);
           db.items.push(newRep);
         } else {
@@ -4593,7 +4697,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           stepNum = stv;
         }
         if (isNew) {
-          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, weekdays: C.normalizeWeekdays(weekdays), unit: u, daily_step: stepNum, total_amount: totalNum, active: true, sort_order: nextSortOrder(child.id) };
+          var newProg = { id: uid('it'), child_id: child.id, name: name, type: 'progress', required: isReq, weekdays: C.normalizeWeekdays(weekdays), unit: u, daily_step: stepNum, total_amount: totalNum, active: true, start_date: changeDay, sort_order: nextSortOrder(child.id) };
           applyTimer(newProg);
           db.items.push(newProg);
         } else {
@@ -4607,6 +4711,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           delete item.points;
         }
       }
+      if (!isNew) R.logRuleChange(item, ruleBefore, changeDay);
       store.saveItems(db.items);
       closeSheet();
       toast(isNew ? '항목을 추가했어요' : '항목을 수정했어요');
@@ -4633,7 +4738,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
               closeSheet();
               openConfirmSheet({
                 title: '항목을 삭제할까요?',
-                message: '「' + item.name + '」 항목과 이 항목의 기록이 모두 지워져요. 잠시 멈추고 싶다면 목록의 스위치를 끄면 돼요.',
+                message: '「' + item.name + '」 항목과 이 항목의 기록이 모두 지워져요. 어제까지 모은 별은 그대로 남아요. 잠시 멈추고 싶다면 목록의 스위치를 끄면 돼요.',
                 okLabel: '삭제',
                 onOk: function () { deleteItemFully(item); toast('항목을 삭제했어요'); render(); }
               });
