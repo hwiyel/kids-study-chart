@@ -17,4 +17,4 @@ RUN mkdir -p /data
 VOLUME ["/data"]
 EXPOSE 8090
 
-CMD ["gunicorn", "-w", "2", "-b", "0.0.0.0:8090", "server:app"]
+CMD ["gunicorn", "-w", "1", "--threads", "4", "--worker-class", "gthread", "-b", "0.0.0.0:8090", "server:app"]

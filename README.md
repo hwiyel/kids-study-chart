@@ -58,7 +58,7 @@ docker compose up -d
 
 ```bash
 pip install -r requirements.txt
-DB_PATH=./data/study_chart.db gunicorn -w 2 -b 0.0.0.0:8090 server:app
+DB_PATH=./data/study_chart.db gunicorn -w 1 --threads 4 --worker-class gthread -b 0.0.0.0:8090 server:app
 ```
 
 ### 정적 파일로만 쓰기
