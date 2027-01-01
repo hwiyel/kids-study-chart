@@ -219,6 +219,32 @@
       radial-gradient(3.5px 4.5px at 51px 43px,rgba(255,255,255,.055) 92%,transparent);
     --k-pattern-size:130px 130px;
   }
+  .t-snake{
+    --k-bg:linear-gradient(165deg,#15414f 0%,#1f6173 52%,#0f2f3a 100%);
+    --k-ground:#143b48;
+    --k-card:#f5f3e2;
+    --k-card-ink:#1b373f;
+    --k-sub:#4c6064;
+    --k-chip:#e7ebd0;
+    --k-accent:#ecd577;
+    --k-accent-ink:#173a45;
+    --k-accent-soft:#f1e6b4;
+    --k-track:rgba(27,55,63,.14);
+    --k-head:#eef6f4;
+    --k-head-sub:rgba(238,246,244,.84);
+    --k-glass:rgba(4,22,28,.42);
+    --k-glass-line:rgba(255,255,255,.16);
+    --k-shadow:0 5px 0 rgba(5,22,28,.44);
+    --k-shadow-soft:0 10px 26px rgba(3,16,21,.34);
+    /* 뱀이 기어간 자국 — 아래로 휜 반원과 위로 휜 반원이 번갈아 이어져 물결이 된다.
+       뒤의 두 줄은 타일 가장자리에서 잘린 선을 이웃 타일에서 이어 준다 */
+    --k-pattern:
+      radial-gradient(circle at 24px 0,transparent 20.5px,rgba(255,255,255,.06) 21px 27px,transparent 27.5px),
+      radial-gradient(circle at 72px 132px,transparent 20.5px,rgba(255,255,255,.06) 21px 27px,transparent 27.5px),
+      radial-gradient(circle at 120px 0,transparent 20.5px,rgba(255,255,255,.06) 21px 27px,transparent 27.5px),
+      radial-gradient(circle at -24px 132px,transparent 20.5px,rgba(255,255,255,.06) 21px 27px,transparent 27.5px);
+    --k-pattern-size:96px 132px;
+  }
   .t-pick{
     --k-bg:linear-gradient(165deg,#1c2430 0%,#2b3848 52%,#151c26 100%);
     --k-ground:#1a222d;
@@ -250,6 +276,7 @@
     .t-fantasy{ --k-bg:linear-gradient(165deg,#2b1f3a 0%,#3c2e4f 52%,#1c1528 100%); --k-ground:#291f36; }
     .t-racing{ --k-bg:linear-gradient(165deg,#35201d 0%,#4a2c27 52%,#241513 100%); --k-ground:#331e1c; }
     .t-cat{ --k-bg:linear-gradient(165deg,#38271e 0%,#51382a 52%,#281b14 100%); --k-ground:#35251c; }
+    .t-snake{ --k-bg:linear-gradient(165deg,#0f303b 0%,#174856 52%,#0a222a 100%); --k-ground:#0f2c36; }
     .t-pick{ --k-bg:linear-gradient(165deg,#131922 0%,#1c2632 52%,#0e131a 100%); --k-ground:#131922; }
   }
 
@@ -278,6 +305,7 @@
   html.kid-mode[data-kid-theme="fantasy"] body{background:#3a2c4a}
   html.kid-mode[data-kid-theme="racing"] body{background:#452a27}
   html.kid-mode[data-kid-theme="cat"] body{background:#463227}
+  html.kid-mode[data-kid-theme="snake"] body{background:#143b48}
   html.kid-mode[data-kid-theme="pick"] body{background:#1a222d}
   @media (prefers-color-scheme: dark){
     html.kid-mode[data-kid-theme="space"] body{background:#151925}
@@ -286,6 +314,7 @@
     html.kid-mode[data-kid-theme="fantasy"] body{background:#291f36}
     html.kid-mode[data-kid-theme="racing"] body{background:#331e1c}
     html.kid-mode[data-kid-theme="cat"] body{background:#35251c}
+    html.kid-mode[data-kid-theme="snake"] body{background:#0f2c36}
     html.kid-mode[data-kid-theme="pick"] body{background:#131922}
   }
   button,input,select,textarea{font:inherit;color:inherit;font-family:inherit}
@@ -837,6 +866,7 @@
   /* 내 세계 고르기 시트 */
   .theme-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .theme-pick{appearance:none;-webkit-appearance:none;position:relative;min-height:84px;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:18px;color:#fff;background:var(--k-bg);border:2px solid var(--k-glass-line);box-shadow:inset 0 0 0 999px rgba(0,0,0,.16), 0 4px 0 rgba(0,0,0,.2);padding:10px}
+  .theme-pick:last-child:nth-child(odd){grid-column:1 / -1}
   .theme-pick:active{transform:scale(.97)}
   .theme-pick.on{border-color:var(--k-accent);box-shadow:inset 0 0 0 999px rgba(0,0,0,.08), 0 0 0 3px var(--k-accent), 0 4px 0 rgba(0,0,0,.2)}
   .theme-pick .tp-emoji{font-size:34px;line-height:1}
@@ -3388,12 +3418,27 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       levelTitles: ['아기 고양이', '골목 탐험가', '츄르 수집가', '낮잠 장인', '캣타워 등반가', '발바닥 기사', '집사 조련사', '고양이 대장', '전설의 고양이'],
       confetti: ['#e8c39a', '#f0dcc2', '#a9cfe6', '#f7efe3', '#c99f7a'],
       scene: ['🐾', '🧶', '🐟'], notes: [587.33, 739.99, 880, 1174.66], wave: 'sine'
+    },
+    snake: {
+      key: 'snake', emoji: '🐍', label: '뱀', accent: '#ecd577', accentInk: '#173a45',
+      cheers: ['스르륵! 해냈다!', '똬리 틀고 만세!', '쉬익~ 최고예요!', '허물 벗고 쑥 컸어요!'],
+      allDone: '다 했다! 햇볕 쬐며 쉬어요 ☀️',
+      levelTitles: ['아기 뱀', '풀숲 탐험가', '스르륵 선수', '똬리 장인', '허물벗기 고수', '정글 길잡이', '방울 연주가', '뱀 대장', '전설의 뱀'],
+      confetti: ['#ecd577', '#f1e6b4', '#a3c585', '#f5f3e2', '#7fb5bf'],
+      scene: ['🐍', '🌴', '🍃'], notes: [293.66, 369.99, 440, 587.33], wave: 'triangle'
     }
   };
-  var THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat'];
+  var THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake'];
+  /* 테마를 고른 적 없는 아이의 기본 테마 순서. 새 테마를 여기에 더하면 그 아이들의 화면이 바뀌므로 THEME_ORDER에만 더한다 */
+  var DEFAULT_THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat'];
   function themeEmoji(T) { return h('span', { class: 'theme-emoji theme-emoji-' + T.key, text: T.emoji }); }
   /* 알림 글에는 색 필터를 걸 수 없어서, 노란 고양이가 나오지 않게 고양이만 이름으로 적는다 */
   function themeText(T) { return (T.key === 'cat' ? '' : T.emoji + ' ') + T.label; }
+  /* 받침이 없거나 ㄹ이면 '로', 그 밖의 받침이면 '으로' */
+  function withRo(word) {
+    var last = (word.charCodeAt(word.length - 1) - 0xAC00) % 28;
+    return word + (last === 0 || last === 8 ? '로' : '으로');
+  }
   var DEFAULT_CHILD_THEME = { c_first: 'space', c_second: 'dino' };
 
   function themeOfChild(childId) {
@@ -3402,7 +3447,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (DEFAULT_CHILD_THEME[childId]) return DEFAULT_CHILD_THEME[childId];
     var idx = 0;
     for (var i = 0; i < db.children.length; i++) { if (db.children[i].id === childId) { idx = i; break; } }
-    return THEME_ORDER[idx % THEME_ORDER.length];
+    return DEFAULT_THEME_ORDER[idx % DEFAULT_THEME_ORDER.length];
   }
   function setThemeOfChild(childId, key) {
     if (!THEMES[key]) return;
@@ -3602,7 +3647,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           on: { click: function () {
             if (themeOfChild(child.id) === k) return;
             setThemeOfChild(child.id, k);
-            toast(child.name + '의 세계를 ' + themeText(tt) + '로 바꿨어요');
+            toast(child.name + '의 세계를 ' + withRo(themeText(tt)) + ' 바꿨어요');
             render();
           } }
         }, h('span', { class: 'tc-emoji', attrs: { 'aria-hidden': 'true' } }, themeEmoji(tt)), tt.label));
