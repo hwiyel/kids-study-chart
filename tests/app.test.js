@@ -1,5 +1,7 @@
 'use strict';
 /* 진짜 화면(jsdom)과 진짜 server.py를 이어서, 누른 것이 별·히스토리·서버에 맞게 남는지 본다 */
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startServer, openApp, until, loadLogic } = require('./helpers');
@@ -208,6 +210,36 @@ for (const T of NEW_THEMES) {
     assert.equal(app.text(app.id('kid-level')), T.level9);
   });
 }
+
+/* 테스트 화면은 기본으로 움직임 줄이기 상태라 색종이가 없다 — 켠 다음, 색종이 캔버스에 쓰인 글자를 모은다 */
+async function confettiTexts(t, themeKey) {
+  const { open } = await withFamily(t);
+  const app = await open();
+  const texts = new Set();
+  const ctx = new Proxy({ fillText: (s) => texts.add(s) }, { get: (o, k) => o[k] || (() => {}), set: () => true });
+  app.window.matchMedia = () => ({ matches: false, addEventListener() {}, addListener() {} });
+  app.window.HTMLCanvasElement.prototype.getContext = () => ctx;
+  app.click(app.id('open-theme'));
+  app.click(app.id('theme-pick-' + themeKey));
+  app.check('a');
+  await until(() => texts.size > 0, '색종이');
+  return [...texts];
+}
+
+test('화학 테마의 색종이에는 원자 번호가 붙은 원소기호가 섞이고, 다른 테마에는 없다', async (t) => {
+  const chem = await confettiTexts(t, 'chem');
+  const elements = chem.filter((s) => /^[A-Za-z]+$|^\d+$/.test(s)).sort();
+  assert.deepEqual(elements, ['1', '10', '11', '2', '6', '79', '8', 'Au', 'C', 'H', 'He', 'Na', 'Ne', 'O']);
+  assert.deepEqual((await confettiTexts(t, 'snake')).filter((s) => /[A-Za-z0-9]/.test(s)), []);
+});
+
+test('화학 배경의 원소 카드는 번호, 기호, 이름이 맞다', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8').match(/\.t-chem\{[\s\S]*?\n  \}/)[0];
+  const cards = [...css.matchAll(/%3Ctext[^%]*%3E([^%]+)%3C\/text%3E/g)].map((m) => m[1]);
+  const got = [];
+  for (let i = 0; i < cards.length; i += 3) got.push(cards.slice(i, i + 3).join(' '));
+  assert.deepEqual(got, ['1 H 수소', '8 O 산소', '6 C 탄소', '11 Na 나트륨', '79 Au 금']);
+});
 
 test('관리 탭에서 테마를 바꾸면 이름에 맞는 조사(로/으로)로 알린다', async (t) => {
   const { open } = await withFamily(t);
