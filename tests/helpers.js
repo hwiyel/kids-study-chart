@@ -27,7 +27,7 @@ async function until(check, what, ms = 10000) {
 }
 
 /* 임시 DB로 진짜 server.py를 띄운다(127.0.0.1의 빈 포트). */
-async function startServer() {
+async function startServer(env = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'study-chart-test-'));
   const code = [
     'import server',
@@ -37,7 +37,7 @@ async function startServer() {
     's.serve_forever()'
   ].join('\n');
   const proc = spawn(process.env.PYTHON || 'python3', ['-c', code], {
-    cwd: ROOT, env: { ...process.env, DB_PATH: path.join(dir, 'test.db'), PYTHONDONTWRITEBYTECODE: '1' }
+    cwd: ROOT, env: { ...process.env, ...env, DB_PATH: path.join(dir, 'test.db'), PYTHONDONTWRITEBYTECODE: '1' }
   });
   let out = '', err = '', exited = false;
   proc.stdout.on('data', (d) => { out += d; });
@@ -49,11 +49,12 @@ async function startServer() {
     return /^\d+\n/.test(out);
   }, '서버 시작');
   const url = 'http://127.0.0.1:' + Number(out) + '/';
+  const auth = env.APP_API_TOKEN ? { Authorization: 'Bearer ' + env.APP_API_TOKEN } : {};
   return {
     url,
-    state: async () => (await (await fetch(url + 'api/state')).json()).state,
+    state: async () => (await (await fetch(url + 'api/state', { headers: auth })).json()).state,
     async put(body) {
-      const r = await fetch(url + 'api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(url + 'api/state', { method: 'PUT', headers: { 'Content-Type': 'application/json', ...auth }, body: JSON.stringify(body) });
       if (!r.ok) throw new Error('PUT ' + r.status);
     },
     async stop() {

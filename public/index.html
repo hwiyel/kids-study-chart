@@ -1900,7 +1900,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     retryMs: 0, pushing: false, failStreak: 0, warned: false, lastError: '',
     /* versions: 서버 키별 버전, base: 마지막으로 서버와 맞춘 값(충돌 병합의 기준),
        force: base 검사를 건너뛰고 덮어쓸 키(백업 복원처럼 의도적인 전체 교체) */
-    versions: {}, base: {}, force: {}
+    versions: {}, base: {}, force: {}, authError: false, authWarned: false, localEdited: false
   };
 
   function markDirty(key) {
@@ -1925,9 +1925,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     setItem: function (k, v) {
       try { rawStorage.setItem(k, v); } catch (e) { warnStorageFailure(k, e); throw e; }
       storageWarned = false;
+      if (!sync.server) sync.localEdited = true;
       markDirty(k);
     },
-    removeItem: function (k) { rawStorage.removeItem(k); markDirty(k); },
+    removeItem: function (k) { rawStorage.removeItem(k); if (!sync.server) sync.localEdited = true; markDirty(k); },
     key: function (i) { return rawStorage.key(i); },
     get length() { return rawStorage.length; }
   };
@@ -1940,6 +1941,26 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   var PIN_SERVER_MARK = 'ksc_pin_server';
   var pinInfo = { is_default: true, locked_offline: false };
 
+  /* 선택적 API 토큰(APP_API_TOKEN) — 서버에 설정된 경우에만 필요하고, 이 기기 브라우저에만 저장한다.
+     동기화 키(sc_*)가 아니라서 서버로 전송·병합되지 않는다. */
+  var API_TOKEN_KEY = 'ksc_api_token';
+  function apiToken() { try { return rawStorage.getItem(API_TOKEN_KEY) || ''; } catch (e) { return ''; } }
+  function apiFetch(url, opts) {
+    opts = opts || {};
+    var headers = Object.assign({}, opts.headers || {});
+    var token = apiToken();
+    if (token) headers['Authorization'] = 'Bearer ' + token;
+    return fetch(url, Object.assign({}, opts, { headers: headers }));
+  }
+  function noteAuthError() {
+    sync.authError = true;
+    if (!sync.authWarned) {
+      sync.authWarned = true;
+      toast('서버 동기화 인증에 실패했어요. 관리 탭에서 동기화 토큰을 확인해 주세요.');
+    }
+    refreshManageSync();
+  }
+  function clearAuthError() { sync.authError = false; sync.authWarned = false; }
   function readLocalFlag(k) { try { return rawStorage.getItem(k); } catch (e) { return null; } }
   function writeLocalFlag(k, v) { try { rawStorage.setItem(k, v); } catch (e) { /* ignore */ } }
 
@@ -2123,7 +2144,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     sync.pushing = true;
     var opts = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
     if (keepalive) opts.keepalive = true;
-    fetch('api/state', opts)
+    apiFetch('api/state', opts)
       .then(function (r) {
         return r.json().catch(function () { return null; }).then(function (j) { return { status: r.status, ok: r.ok, body: j }; });
       })
@@ -2144,6 +2165,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         sync.failStreak = 0;
         sync.warned = false;
         sync.lastError = '';
+        clearAuthError();
         keys.forEach(function (k) {
           delete sync.force[k];
           if (payload[k] === null) delete sync.base[k];
@@ -2160,6 +2182,13 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         sync.pushing = false;
         var status = (err && typeof err.status === 'number') ? err.status : 0;
         /* 4xx(408/429 제외)는 다시 보내도 같은 결과라 재시도를 멈추고 알린다. */
+        if (status === 401) {
+          /* 인증 실패는 토큰을 고치면 그대로 보낼 수 있게 dirty를 되돌리고 재시도는 멈춘다 */
+          keys.forEach(function (k) { sync.dirty[k] = true; });
+          clearSyncTimeout('retryTimer');
+          noteAuthError();
+          return;
+        }
         var permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
         if (permanent) {
           sync.retryMs = 0;
@@ -2191,8 +2220,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       refreshManageSync();
       return;
     }
-    fetch('api/state', { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    apiFetch('api/state', { cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { var e = new Error('HTTP 401'); e.status = 401; throw e; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
       .then(function (j) {
         var st = stateFromResponse(j) || {};
         var incoming = {};
@@ -2233,8 +2266,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         }
         flushDirty(false, attempt + 1);
       })
-      .catch(function () {
+      .catch(function (err) {
         keys.forEach(function (k) { sync.dirty[k] = true; });
+        if (err && err.status === 401) { noteAuthError(); return; }
         scheduleRetry();
         refreshManageSync();
       });
@@ -2246,9 +2280,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       var ae = document.activeElement;
       if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
     }
-    fetch('api/state', { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    apiFetch('api/state', { cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { noteAuthError(); throw new Error('HTTP 401'); }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
       .then(function (j) {
+        clearAuthError();
         if (j && typeof j.pin_is_default === 'boolean') {
           pinInfo.is_default = j.pin_is_default;
           pinInfo.locked_offline = false;
@@ -2429,11 +2468,17 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       cb({ ok: /^\d{4}$/.test(localPin) && pin === localPin, error: null });
       return;
     }
-    fetch('api/pin/verify', {
+    apiFetch('api/pin/verify', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: pin })
-    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (j) { if (!j || !j.ok) throw new Error('bad response'); cb({ ok: !!j.valid, error: null }); })
-      .catch(function () { cb({ ok: false, error: 'offline' }); });
+    }).then(function (r) {
+      if (r.status === 401) { cb({ ok: false, error: 'auth' }); return null; }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j) return;
+      if (!j.ok) throw new Error('bad response');
+      cb({ ok: !!j.valid, error: null });
+    }).catch(function () { cb({ ok: false, error: 'offline' }); });
   }
   function changeParentPin(currentPin, newPin, cb) {
     /* cb({ ok: bool, error: 'invalid'|'offline'|null }) */
@@ -2444,10 +2489,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       cb({ ok: true, error: null });
       return;
     }
-    fetch('api/pin/change', {
+    apiFetch('api/pin/change', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ current_pin: currentPin, new_pin: newPin })
     }).then(function (r) {
+      if (r.status === 401) { cb({ ok: false, error: 'auth' }); return; }
       if (r.status === 403) { cb({ ok: false, error: 'invalid' }); return; }
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json().then(function (j) {
@@ -3437,9 +3483,12 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var on = !!sync.server;
     var delayed = on && (sync.retryTimer !== null || sync.failStreak > 0);
     var errored = on && !!sync.lastError;
-    var syncKey = !on ? 'local' : (errored ? 'error' : (delayed ? 'delayed' : 'server'));
-    var label = !on ? '로컬 저장 모드' : (errored ? '동기화 오류' : (delayed ? '동기화 지연 · 다시 시도 중' : '서버 동기화 중'));
-    var sub = on
+    var auth = !!sync.authError;
+    var syncKey = auth ? 'auth' : (!on ? 'local' : (errored ? 'error' : (delayed ? 'delayed' : 'server')));
+    var label = auth ? '동기화 인증 실패' : (!on ? '로컬 저장 모드' : (errored ? '동기화 오류' : (delayed ? '동기화 지연 · 다시 시도 중' : '서버 동기화 중')));
+    var sub = auth
+      ? '서버가 동기화 토큰을 요구하는데 이 기기의 토큰이 없거나 맞지 않아요. 토큰을 입력하면 밀린 변경까지 이어서 동기화해요.'
+      : on
       ? (errored
         ? '마지막 저장 요청이 거부됐어요 (' + sync.lastError + '). 서버 상태를 확인해 주세요.'
         : (delayed
@@ -3449,9 +3498,15 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     var card = h('section', { class: 'card', attrs: { 'data-testid': 'manage-sync' } });
     card.appendChild(h('div', { class: 'card-title', text: '데이터 저장·동기화' }));
     card.appendChild(h('div', { class: 'card-sub', text: sub }));
-    card.appendChild(h('div', { class: 'sync-state' + (on ? ' on' : '') + (delayed ? ' wait' : '') + (errored ? ' err' : ''), attrs: { 'data-testid': 'sync-mode', 'data-sync': syncKey } },
-      ic(!on ? 'circle' : ((delayed || errored) ? 'circle' : 'check-circle'), 16), label
+    card.appendChild(h('div', { class: 'sync-state' + (on && !auth ? ' on' : '') + (delayed ? ' wait' : '') + ((errored || auth) ? ' err' : ''), attrs: { 'data-testid': 'sync-mode', 'data-sync': syncKey } },
+      ic((!on || auth) ? 'circle' : ((delayed || errored) ? 'circle' : 'check-circle'), 16), label
     ));
+    if (on || auth) {
+      card.appendChild(h('div', { class: 'btn-row manage-actions' },
+        h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'api-token-open' }, on: { click: openTokenSheet } },
+          ic('lock', 18), apiToken() ? '동기화 토큰 변경' : '동기화 토큰 입력')
+      ));
+    }
     return card;
   }
 
@@ -5153,7 +5208,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       paint();
     }
     function verifyFailed(res, stageName) {
-      if (res && res.error === 'offline') {
+      if (res && res.error === 'auth') {
+        errMsg = '서버 동기화 인증에 실패했어요. 앱을 새로 열면 토큰 입력 화면이 나와요.';
+      } else if (res && res.error === 'offline') {
         errMsg = (sync.server || pinInfo.locked_offline)
           ? '서버에 연결할 수 없어 PIN을 확인하지 못했어요. 잠시 후 다시 시도해 주세요.'
           : '서버에 연결해야 PIN을 확인할 수 있어요. 잠시 후 다시 시도해 주세요.';
@@ -5207,6 +5264,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           if (res.error === 'invalid' && opts.mode === 'change') {
             stage = 'current'; firstPin = ''; buf = ''; currentPinVerified = '';
             errMsg = '현재 PIN이 맞지 않아요. 처음부터 다시 눌러 주세요.';
+          } else if (res.error === 'auth') {
+            stage = 'new'; firstPin = ''; buf = ''; currentPinVerified = '';
+            errMsg = '서버 동기화 인증에 실패했어요. 앱을 새로 열면 토큰 입력 화면이 나와요.';
           } else if (res.error === 'offline') {
             stage = 'new'; firstPin = ''; buf = ''; currentPinVerified = '';
             errMsg = (sync.server || pinInfo.locked_offline)
@@ -5382,8 +5442,112 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   document.addEventListener('visibilitychange', function () { if (!document.hidden) checkRollover(); });
   window.addEventListener('focus', checkRollover);
 
+  /* ---------- 동기화 토큰 입력·재연결 ---------- */
+  function openTokenSheet() {
+    var input = h('input', {
+      class: 'inp',
+      attrs: { type: 'password', autocomplete: 'off', placeholder: '서버 APP_API_TOKEN 값', 'aria-label': '동기화 토큰', 'data-testid': 'api-token-input' }
+    });
+    var errEl = h('div', { class: 'err', attrs: { role: 'alert', 'data-testid': 'api-token-err' } });
+    function save() {
+      var token = input.value.trim();
+      if (!token) { errEl.textContent = '토큰을 입력해 주세요.'; input.focus(); return; }
+      try { rawStorage.setItem(API_TOKEN_KEY, token); } catch (e) { /* ignore */ }
+      errEl.textContent = '서버에 연결해 확인 중이에요…';
+      tryConnect().then(function (res) {
+        if (res.ok) {
+          closeSheet();
+          toast('서버 동기화에 연결됐어요');
+          render(false);
+        } else {
+          errEl.textContent = res.reason === 'auth'
+            ? '토큰이 맞지 않아요. 서버 설정을 확인해 주세요.'
+            : '서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.';
+        }
+      });
+    }
+    openSheet(function (sheet, ctx) {
+      sheet.appendChild(sheetHeader('동기화 토큰', ctx, '서버에 APP_API_TOKEN을 설정한 경우에만 필요해요. 토큰은 이 기기 브라우저에만 저장돼요.'));
+      var buttons = [
+        h('button', { class: 'btn', attrs: { type: 'button' }, on: { click: ctx.close } }, '취소')
+      ];
+      if (apiToken()) {
+        buttons.push(h('button', { class: 'btn danger', attrs: { type: 'button', 'data-testid': 'api-token-clear' }, on: { click: function () {
+          try { rawStorage.removeItem(API_TOKEN_KEY); } catch (e) { /* ignore */ }
+          ctx.close();
+          toast('이 기기의 동기화 토큰을 지웠어요');
+          render(false);
+        } } }, '토큰 지우기'));
+      }
+      buttons.push(h('button', { class: 'btn primary', attrs: { type: 'button', 'data-testid': 'api-token-save' }, on: { click: save } }, '저장하고 연결'));
+      sheet.appendChild(h('div', { class: 'form' },
+        field('토큰', input),
+        errEl,
+        h('div', { class: 'btn-row' }, buttons)
+      ));
+      setTimeout(function () { try { input.focus(); } catch (e) { /* ignore */ } }, 30);
+    });
+  }
+  /* 토큰을 넣은 뒤 서버에 다시 붙는다. 로컬에 있던 값은 서버 값과 병합해 잃지 않는다. */
+  function tryConnect() {
+    return apiFetch('api/state', { cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { sync.authError = true; return { ok: false, reason: 'auth' }; }
+        if (!r.ok) return { ok: false, reason: 'offline' };
+        return r.json().then(function (j) {
+          var st = stateFromResponse(j) || {};
+          var incoming = {};
+          Object.keys(st).forEach(function (k) { if (isSyncKey(k)) incoming[k] = st[k]; });
+          var wasServer = sync.server;
+          sync.server = true;
+          clearAuthError();
+          if (j && typeof j.pin_is_default === 'boolean') {
+            pinInfo.is_default = j.pin_is_default;
+            pinInfo.locked_offline = false;
+            writeLocalFlag(PIN_SERVER_MARK, '1');
+          }
+          if (wasServer) {
+            flushDirty(false);
+            pullFromServer(true);
+            return { ok: true };
+          }
+          if (!bootHadLocalData && !sync.localEdited && Object.keys(incoming).length) {
+            /* 이 기기에 있던 게 부팅 때 만든 예시 데이터뿐이면 서버 값을 그대로 받는다 */
+            rememberServerState(incoming, j && j.versions);
+            applyServerState(incoming);
+            stripServerLocalPin();
+            db = loadDb();
+            sanitizeServerDbPin();
+            if (state.childId && !childById(state.childId)) state.childId = '';
+            startSyncTimers();
+            return { ok: true };
+          }
+          /* 로컬 모드에서 넘어오는 경우: 키마다 로컬·서버를 병합하고, 서버와 달라진 키만 다시 보낸다 */
+          var keys = {};
+          scKeys().forEach(function (k) { keys[k] = true; });
+          Object.keys(incoming).forEach(function (k) { keys[k] = true; });
+          rememberServerState(incoming, j && j.versions);
+          Object.keys(keys).forEach(function (k) {
+            var local = readLocalValue(k);
+            var merged = mergeValue(k, undefined, local, incoming[k]);
+            if (!deepEqualJSON(merged, local)) writeLocalValue(k, merged);
+            if (!deepEqualJSON(merged, incoming[k])) sync.dirty[k] = true;
+          });
+          stripServerLocalPin();
+          db = loadDb();
+          sanitizeServerDbPin();
+          if (state.childId && !childById(state.childId)) state.childId = '';
+          startSyncTimers();
+          flushDirty(false);
+          return { ok: true };
+        });
+      })
+      .catch(function () { return { ok: false, reason: 'offline' }; });
+  }
+
   /* ---------- 시작: 서버 동기화 시도 → 연결이 없으면 localStorage 전용 모드 ---------- */
   var booted = false;
+  var bootHadLocalData = false;
   var bootTimer = setTimeout(function () { finishBoot(null); }, 4000);
   function startSyncTimers() {
     setInterval(function () { if (document.visibilityState === 'visible') pullFromServer(false); }, 15000);
@@ -5419,18 +5583,32 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       startSyncTimers();
     } else {
       sync.server = false;
+      bootHadLocalData = scKeys().length > 0;
       /* 이전에 서버 PIN을 쓰던 브라우저라면 서버가 꺼져 있어도 부모 화면을 그냥 열어 주지 않는다. */
       pinInfo.locked_offline = readLocalFlag(PIN_SERVER_MARK) === '1';
       try { store.seedIfNeeded(); } catch (e) { /* 저장소를 쓸 수 없으면 기본값으로만 동작 */ }
       db = loadDb();
       render(false);
     }
+    sync.localEdited = false;
   }
   try {
     if (window.location.protocol === 'file:' || typeof fetch !== 'function') throw new Error('no server');
-    fetch('api/state', { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    apiFetch('api/state', { cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) {
+          /* 조용히 로컬 모드로 떨어뜨리지 않고, 토큰 입력 화면을 띄운다 */
+          finishBoot(null);
+          sync.authError = true;
+          sync.authWarned = true;
+          openTokenSheet();
+          return null;
+        }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
       .then(function (j) {
+        if (!j) return;
         var st = stateFromResponse(j);
         if (!st) throw new Error('bad state');
         finishBoot(st, j && typeof j.pin_is_default === 'boolean' ? j.pin_is_default : undefined, j && j.versions);
