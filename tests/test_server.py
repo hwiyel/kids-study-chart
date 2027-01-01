@@ -267,3 +267,22 @@ def test_old_database_without_version_column_is_migrated(client, db_file):
     got = client.get("/api/state").get_json()
     assert got["state"] == {"sc_items": [1]} and got["versions"] == {"sc_items": 1}
     assert save(client, {"sc_items": [2]})["versions"] == {"sc_items": 2}
+
+
+# ---------- 선택적 API 토큰 인증 (#1) ----------
+
+def test_api_token_is_required_only_when_configured(client, monkeypatch):
+    # 토큰 미설정: 기존처럼 인증 없이 동작
+    assert client.get("/api/state").status_code == 200
+    monkeypatch.setenv("APP_API_TOKEN", "test-token-123")
+    assert client.get("/api/state").status_code == 401
+    assert client.put("/api/state", json={"sc_items": []}).status_code == 401
+    assert client.post("/api/pin/verify", json={"pin": "0000"}).status_code == 401
+    assert client.post("/api/pin/change", json={"current_pin": "0000", "new_pin": "4821"}).status_code == 401
+    assert client.get("/api/state", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.get("/api/state", headers={"Authorization": "Bearer test-token-123"}).status_code == 200
+    assert client.get("/api/state", headers={"X-API-Token": "test-token-123"}).status_code == 200
+    assert client.put("/api/state", json={"sc_items": []},
+                      headers={"Authorization": "Bearer test-token-123"}).status_code == 200
+    # health는 데이터가 없어 토큰 없이도 확인 가능
+    assert client.get("/api/health").status_code == 200

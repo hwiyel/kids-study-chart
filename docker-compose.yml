@@ -9,4 +9,6 @@ services:
     environment:
       - TZ=Asia/Seoul
       - DB_PATH=/data/study_chart.db
+      # 선택: 설정하면 /api/state·/api/pin/*에 토큰 인증이 필요해진다(README 참고). 비우면 기존처럼 무인증.
+      - APP_API_TOKEN=${APP_API_TOKEN:-}
     restart: unless-stopped

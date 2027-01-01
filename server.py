@@ -15,6 +15,11 @@
 - POST /api/pin/verify -> {"pin": "1234"} -> {"ok": true, "valid": bool}
 - POST /api/pin/change -> {"current_pin": "0000", "new_pin": "1234"} -> {"ok": true, "pin_is_default": false}
 
+선택적 API 토큰 인증: 환경변수 APP_API_TOKEN을 설정하면 /api/state와 /api/pin/*에
+Authorization: Bearer <토큰> (또는 X-API-Token 헤더)이 필요하다. 설정하지 않으면
+기존처럼 인증 없이 동작한다(가족용 VPN 등 접근 제어가 따로 있는 배포용).
+/api/health는 모니터링용이라 토큰 없이도 열려 있다(데이터를 반환하지 않는다).
+
 부모 PIN은 평문으로 저장·반환하지 않는다. 서버 kv의 보호 키(_server_pin_hash)에
 PBKDF2-HMAC-SHA256 해시(랜덤 salt)로 저장하고 /api/pin/verify·/api/pin/change로만 검증·변경한다.
 예전에 sc_settings.parent_pin에 저장된 평문 PIN은 마이그레이션 때 해시로 옮기고 지운다.
@@ -32,6 +37,7 @@ import secrets
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -261,6 +267,20 @@ def internal_error(_exc):
     return jsonify({"ok": False, "error": "internal server error"}), 500
 
 
+def require_api_auth(fn):
+    """APP_API_TOKEN이 설정된 경우에만 토큰을 검사한다(미설정 시 기존 동작 유지)."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        expected = os.environ.get("APP_API_TOKEN", "")
+        if expected:
+            auth = request.headers.get("Authorization", "")
+            token = auth[7:] if auth.startswith("Bearer ") else request.headers.get("X-API-Token", "")
+            if not token or not hmac.compare_digest(token, expected):
+                return jsonify({"ok": False, "error": "unauthorized"}), 401
+        return fn(*args, **kwargs)
+    return wrapper
+
+
 @app.get("/")
 def index():
     return send_from_directory(PUBLIC_DIR, "index.html")
@@ -290,6 +310,7 @@ def health():
 
 
 @app.get("/api/state")
+@require_api_auth
 def get_state():
     try:
         ensure_db()
@@ -321,6 +342,7 @@ def get_state():
 
 
 @app.put("/api/state")
+@require_api_auth
 def put_state():
     if not request.is_json:
         return jsonify({"ok": False, "error": "JSON object body required"}), 400
@@ -435,6 +457,7 @@ def put_state():
 
 
 @app.post("/api/pin/verify")
+@require_api_auth
 def verify_pin():
     body = request.get_json(silent=True)
     if not isinstance(body, dict) or not isinstance(body.get("pin"), str):
@@ -455,6 +478,7 @@ def verify_pin():
 
 
 @app.post("/api/pin/change")
+@require_api_auth
 def change_pin():
     body = request.get_json(silent=True)
     if not isinstance(body, dict):

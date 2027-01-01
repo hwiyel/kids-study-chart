@@ -265,3 +265,23 @@ test('두 기기가 같은 날 동시에 체크해도 둘 다 남는다', async 
   assert.equal(a.stars().total, 401, '병합된 화면에서도 별이 쌓인다');
   assert.deepEqual((await open()).stars().total, 401);
 });
+
+test('토큰이 필요한 서버에서는 입력 화면이 뜨고, 넣으면 동기화된다', async (t) => {
+  const server = await startServer({ APP_API_TOKEN: 'family-token' });
+  t.after(() => server.stop());
+  await server.put(family());
+  const app = await openForTest(t, { server, childId: 'c_first', now: NOW });
+  await until(() => app.$(app.id('api-token-input')), '토큰 입력 화면');
+  app.$(app.id('api-token-input')).value = 'wrong-token';
+  app.click(app.id('api-token-save'));
+  await until(() => app.text(app.id('api-token-err')).includes('맞지 않아요'), '틀린 토큰 안내');
+  app.$(app.id('api-token-input')).value = 'family-token';
+  app.click(app.id('api-token-save'));
+  await until(() => !app.$(app.id('api-token-input')), '토큰 입력 화면 닫힘');
+  app.click(app.id('kid-pick-k1'));
+  assert.equal(app.stars().total, 391, '서버 가족 데이터가 그대로 보인다(예시 데이터와 합쳐지지 않음)');
+  app.check('a');
+  app.check('p');
+  await app.saved();
+  assert.equal(app.stars().total, 401);
+});
