@@ -914,6 +914,7 @@
 <symbol id="glyph-chevron-down" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
 <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="glyph-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14"/></symbol>
+<symbol id="glyph-upload" viewBox="0 0 24 24"><path d="M12 15V4m0 0-4 4m4-4 4 4M5 19h14"/></symbol>
 <symbol id="glyph-lock" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></symbol>
 <symbol id="glyph-target" viewBox="0 0 24 24"><path d="M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0M12 12h.01"/></symbol>
 <symbol id="glyph-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5m0 0 6-6m-6 6 6 6"/></symbol>
@@ -1440,6 +1441,109 @@ var StudyCheckCore = (function () {
     };
   }
 
+  /* ---------- import (JSON 백업 복원) ---------- */
+  function isPlainObject(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function isDateKey(v) {
+    if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+    var y = Number(v.slice(0, 4)), m = Number(v.slice(5, 7)), d = Number(v.slice(8, 10));
+    var dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  }
+  /* 내보내기(buildExportJSON) 형식을 검증해 앱 데이터 모양으로 바꾼다.
+     형식이 어긋나면 { ok: false, error }를 돌려주고 아무것도 바꾸지 않는다.
+     settings.parent_pin은 가져오지 않는다 — PIN은 지금 것을 그대로 유지한다. */
+  function parseImportJSON(parsed) {
+    function fail(error) { return { ok: false, error: error }; }
+    if (!isPlainObject(parsed)) return fail('백업 파일 형식이 아니에요.');
+    if (parsed.app !== 'study-check') return fail('이 앱에서 내보낸 백업 파일이 아니에요.');
+    if (parsed.version !== undefined && parsed.version !== 1) return fail('지원하지 않는 백업 버전이에요.');
+    if (!Array.isArray(parsed.children) || !Array.isArray(parsed.items)) {
+      return fail('백업 파일에 아이·항목 목록이 없어요.');
+    }
+    function checkNamed(list, label) {
+      var seen = {};
+      for (var i = 0; i < list.length; i++) {
+        var x = list[i];
+        if (!isPlainObject(x) || typeof x.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name) {
+          return label + ' 목록 형식이 올바르지 않아요.';
+        }
+        if (seen[x.id]) return label + ' id가 중복돼 있어요.';
+        seen[x.id] = true;
+      }
+      return '';
+    }
+    var err = checkNamed(parsed.children, '아이') || checkNamed(parsed.items, '항목');
+    if (err) return fail(err);
+    var childIds = {};
+    parsed.children.forEach(function (c) { childIds[c.id] = true; });
+    for (var i = 0; i < parsed.items.length; i++) {
+      if (!childIds[parsed.items[i].child_id]) return fail('항목이 없는 아이를 가리키고 있어요.');
+    }
+    var recordsIn = parsed.daily_records === undefined ? [] : parsed.daily_records;
+    if (!Array.isArray(recordsIn)) return fail('기록 목록 형식이 올바르지 않아요.');
+    var recByKey = {}, records = [];
+    for (var r = 0; r < recordsIn.length; r++) {
+      var rec = recordsIn[r];
+      if (!isPlainObject(rec) || !isDateKey(rec.date) ||
+          typeof rec.child_id !== 'string' || !rec.child_id ||
+          typeof rec.item_id !== 'string' || !rec.item_id) {
+        return fail('기록 형식이 올바르지 않아요.');
+      }
+      var key = rec.date + '|' + rec.child_id + '|' + rec.item_id;
+      if (recByKey[key]) records.splice(records.indexOf(recByKey[key]), 1);
+      recByKey[key] = rec;
+      records.push(rec);
+    }
+    var removed = parsed.removed_items === undefined ? [] : parsed.removed_items;
+    if (!Array.isArray(removed) || removed.some(function (x) { return !isPlainObject(x) || !x.id || !x.child_id; })) {
+      return fail('삭제한 항목 흔적 형식이 올바르지 않아요.');
+    }
+    var settingsIn = parsed.settings === undefined ? {} : parsed.settings;
+    if (!isPlainObject(settingsIn)) return fail('설정 형식이 올바르지 않아요.');
+    var settings = exportableSettings(settingsIn); /* parent_pin 제외 */
+    if (typeof settings.week_start_day !== 'number' || settings.week_start_day < 0 || settings.week_start_day > 6) {
+      settings.week_start_day = 1;
+    }
+    if (typeof settings.reward_shop_enabled !== 'boolean') settings.reward_shop_enabled = false;
+    if (typeof settings.family_goal_enabled !== 'boolean') settings.family_goal_enabled = false;
+    var dayOffsIn = parsed.day_offs === undefined ? {} : parsed.day_offs;
+    if (!isPlainObject(dayOffsIn)) return fail('쉬는 날 형식이 올바르지 않아요.');
+    var dayOffs = {};
+    for (var d in dayOffsIn) {
+      if (!Object.prototype.hasOwnProperty.call(dayOffsIn, d)) continue;
+      if (!isDateKey(d)) return fail('쉬는 날 날짜 형식이 올바르지 않아요.');
+      dayOffs[d] = dayOffsIn[d];
+    }
+    var shop = parsed.reward_shop === undefined ? {} : parsed.reward_shop;
+    if (!isPlainObject(shop)) return fail('보상 상점 형식이 올바르지 않아요.');
+    function shopArray(v, label) {
+      if (v === undefined) return [];
+      return Array.isArray(v) ? v : null;
+    }
+    var rewards = shopArray(shop.rewards), reqs = shopArray(shop.reward_requests), bonus = shopArray(shop.bonus_points);
+    if (rewards === null || reqs === null || bonus === null) return fail('보상 상점 목록 형식이 올바르지 않아요.');
+    var themes = shop.themes === undefined ? {} : shop.themes;
+    if (!isPlainObject(themes)) return fail('테마 형식이 올바르지 않아요.');
+    var family = shop.family_goal === undefined ? null : shop.family_goal;
+    if (family !== null && !isPlainObject(family)) return fail('가족 목표 형식이 올바르지 않아요.');
+    return {
+      ok: true,
+      data: {
+        children: parsed.children,
+        items: parsed.items,
+        removed: removed,
+        records: records,
+        settings: settings,
+        dayOffs: dayOffs,
+        themes: themes,
+        rewards: rewards,
+        reqs: reqs,
+        family: family,
+        bonus: bonus
+      }
+    };
+  }
+
   function csvCell(v) {
     var s = (v === null || v === undefined) ? '' : String(v);
     /* 엑셀·구글 시트가 =, +, -, @ 등으로 시작하는 글자를 수식으로 실행하지 않게 앞에 '를 붙인다.
@@ -1520,6 +1624,7 @@ var StudyCheckCore = (function () {
     initialSettings: initialSettings,
     createStore: createStore,
     buildExportJSON: buildExportJSON,
+    parseImportJSON: parseImportJSON,
     buildCSV: buildCSV
   };
 })();
@@ -3147,11 +3252,22 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
 
   function renderManageExport() {
     var card = h('section', { class: 'card' });
-    card.appendChild(h('div', { class: 'card-title', text: '전체 기록 내보내기' }));
-    card.appendChild(h('div', { class: 'card-sub', text: '지금까지의 기록 ' + db.records.length + '건 · 항목 ' + db.items.length + '개' }));
+    card.appendChild(h('div', { class: 'card-title', text: '전체 기록 내보내기·가져오기' }));
+    card.appendChild(h('div', { class: 'card-sub', text: '지금까지의 기록 ' + db.records.length + '건 · 항목 ' + db.items.length + '개. JSON 백업을 가져오면 지금 데이터를 백업 내용으로 바꿔요(부모 PIN은 그대로예요).' }));
+    var fileIn = h('input', {
+      attrs: { type: 'file', accept: 'application/json,.json', 'data-testid': 'import-file', 'aria-label': 'JSON 백업 파일 선택' },
+      style: { display: 'none' },
+      on: { change: function () {
+        var file = fileIn.files && fileIn.files[0];
+        fileIn.value = ''; /* 같은 파일을 다시 골라도 change가 뜨게 */
+        if (file) readImportFile(file);
+      } }
+    });
+    card.appendChild(fileIn);
     card.appendChild(h('div', { class: 'btn-row manage-actions' },
       h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'export-json' }, on: { click: exportJSON } }, ic('download', 18), 'JSON 내보내기'),
-      h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'export-csv' }, on: { click: exportCSV } }, ic('download', 18), 'CSV 내보내기')
+      h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'export-csv' }, on: { click: exportCSV } }, ic('download', 18), 'CSV 내보내기'),
+      h('button', { class: 'btn', attrs: { type: 'button', 'data-testid': 'import-json' }, on: { click: function () { fileIn.click(); } } }, ic('upload', 18), 'JSON 가져오기')
     ));
     return card;
   }
@@ -5020,6 +5136,71 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   function exportCSV() {
     downloadFile('study-check-records-' + C.todaySeoul() + '.csv', '\uFEFF' + C.buildCSV(db), 'text/csv;charset=utf-8');
     toast('CSV 파일을 내보냈어요');
+  }
+
+
+  /* ---------- import ---------- */
+  function readImportFile(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var parsed;
+      try { parsed = JSON.parse(String(reader.result || '')); }
+      catch (e) { toast('JSON 파일을 읽지 못했어요.'); return; }
+      var res = C.parseImportJSON(parsed);
+      if (!res.ok) { toast(res.error); return; }
+      var data = res.data;
+      openConfirmSheet({
+        title: '백업으로 복원할까요?',
+        message: '아이 ' + data.children.length + '명 · 항목 ' + data.items.length + '개 · 기록 ' + data.records.length +
+          '건으로 지금 데이터를 바꿔요. 지금 기록은 사라지고, 부모 PIN은 그대로 유지돼요.',
+        okLabel: '복원',
+        onOk: function () { applyImport(data); }
+      });
+    };
+    reader.onerror = function () { toast('JSON 파일을 읽지 못했어요.'); };
+    reader.readAsText(file, 'utf-8');
+  }
+  function applyImport(data) {
+    var settings = data.settings;
+    /* 로컬 모드 PIN은 지금 것을 유지한다(서버 모드에서는 settings에 PIN이 없다). */
+    if (!sync.server && db.settings && typeof db.settings.parent_pin === 'string') {
+      settings = Object.assign({}, settings, { parent_pin: db.settings.parent_pin });
+    }
+    db.children = data.children;
+    db.items = data.items;
+    db.removed = data.removed;
+    db.records = data.records;
+    db.settings = settings;
+    db.dayOffs = data.dayOffs;
+    db.themes = data.themes;
+    db.rewards = data.rewards;
+    db.reqs = data.reqs;
+    db.family = data.family;
+    db.bonus = data.bonus;
+    var ok = true;
+    ok = store.saveChildren(db.children) && ok;
+    ok = store.saveItems(db.items) && ok;
+    ok = store.saveRemovedItems(db.removed) && ok;
+    ok = store.saveSettings(db.settings) && ok;
+    ok = store.saveDayOffs(db.dayOffs) && ok;
+    ok = store.saveThemes(db.themes) && ok;
+    ok = store.saveRewards(db.rewards) && ok;
+    ok = store.saveReqs(db.reqs) && ok;
+    ok = store.saveFamily(db.family) && ok;
+    ok = store.saveBonus(db.bonus) && ok;
+    try { storage.setItem(store.keys.seeded, '1'); } catch (e) { ok = false; }
+    persistAllRecords(); /* 옛 날짜 키 삭제까지 dirty로 표시돼 서버에도 반영된다 */
+    sanitizeServerDbPin();
+    if (state.childId && !childById(state.childId)) { state.childId = ''; writeSession('sc_child_id', ''); }
+    if (!ok) {
+      db = loadDb();
+      sanitizeServerDbPin();
+      render(false);
+      toast('일부 데이터를 저장하지 못했어요. 저장 공간을 확인해 주세요.');
+      return;
+    }
+    render(false);
+    toast('백업을 복원했어요 (기록 ' + data.records.length + '건)');
   }
 
   /* ---------- midnight rollover (Asia/Seoul) ---------- */

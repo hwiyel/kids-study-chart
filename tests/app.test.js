@@ -218,3 +218,33 @@ test('부모가 관리 탭에서 고양이 테마로 바꿔도 알림에 노란 
   app.click(app.id('theme-opt-k1-dino'));
   assert.match(app.text('#toast'), /🦕 공룡/, '다른 테마의 알림은 그대로');
 });
+
+test('관리 탭에서 JSON 백업을 가져오면 서버까지 복원되고 옛 기록은 사라진다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const app = await open();
+  await app.toParent('manage');
+  const backup = {
+    app: 'study-check', version: 1,
+    children: [{ id: 'k9', name: '막내', color: '#1B7F4B', sort_order: 0 }],
+    items: [{ id: 'a9', child_id: 'k9', name: '그림책', type: 'repeat', required: true, weekdays: [], active: true, sort_order: 0 }],
+    removed_items: [],
+    daily_records: [{ id: 'r9', child_id: 'k9', item_id: 'a9', date: '2026-03-17', status: 'done', progress_to: null }],
+    settings: { week_start_day: 0, parent_pin: '9999', reward_shop_enabled: true, family_goal_enabled: false },
+    day_offs: { '2026-03-01': '여행' },
+    reward_shop: { themes: { k9: 'cat' }, rewards: [], reward_requests: [], family_goal: null, bonus_points: [] }
+  };
+  const input = app.$(app.id('import-file'));
+  const file = new app.window.File([JSON.stringify(backup)], 'backup.json', { type: 'application/json' });
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new app.window.Event('change'));
+  await until(() => app.$(app.id('confirm-ok')), '복원 확인 창');
+  app.click(app.id('confirm-ok'));
+  await until(async () => (await server.state()).sc_children?.[0]?.id === 'k9', '서버에 복원');
+  const state = await server.state();
+  assert.deepEqual(Object.keys(state).filter((k) => k.startsWith('sc_rec_')), ['sc_rec_2026-03-17'], '옛 날짜 기록은 서버에서도 지워진다');
+  assert.deepEqual(state.sc_day_offs, { '2026-03-01': '여행' });
+  assert.deepEqual(state.sc_themes, { k9: 'cat' });
+  assert.ok(!('parent_pin' in state.sc_settings), '백업 속 PIN은 저장되지 않는다');
+  const verify = await fetch(server.url + 'api/pin/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: '0000' }) });
+  assert.equal((await verify.json()).valid, true, '지금 PIN이 그대로다');
+});
