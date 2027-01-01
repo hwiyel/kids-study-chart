@@ -34,8 +34,12 @@
 ```bash
 git clone https://github.com/hwiyel/kids-study-chart.git
 cd kids-study-chart
+mkdir -p data
+sudo chown -R 10001:10001 data
 docker compose up -d
 ```
+
+컨테이너는 비특권 사용자(UID/GID `10001`)로 실행됩니다. 데이터 폴더(`./data`)는 바인드 마운트라 이미지 안 권한이 적용되지 않으므로, 위처럼 호스트에서 소유자를 맞춰야 합니다. **기존 설치를 업데이트할 때도** 컨테이너를 내린 뒤 `sudo chown -R 10001:10001 data`를 한 번 실행하세요. 지금까지 root로 만들어진 DB 파일은 그대로 두면 새 컨테이너가 쓰지 못해 저장이 실패합니다.
 
 브라우저에서 `http://<서버 IP>:18090` 을 엽니다.
 
@@ -43,7 +47,7 @@ docker compose up -d
 | --- | --- |
 | 접속 주소 | `http://<서버 IP>:18090` |
 | 기본 부모 PIN | `0000` (관리 탭 → 부모 PIN, 또는 우측 상단 ⚙) |
-| 데이터 파일 | `./data/study_chart.db` (컨테이너 안 `/data/study_chart.db`) |
+| 데이터 파일 | `./data/study_chart.db` (컨테이너 안 `/data/study_chart.db`, 소유자 UID/GID `10001`) |
 | 타임존 | `TZ=Asia/Seoul` |
 
 처음 열면 범용 예시 데이터가 채워집니다. **관리 탭**에서

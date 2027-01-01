@@ -194,3 +194,14 @@ def test_old_plain_pin_is_moved_to_a_hash(client, db_file):
     assert load(client) == {"sc_settings": {"week_start_day": 0}}
     assert verify(client, "4821") and not verify(client, "0000")
     assert "parent_pin" not in raw_rows(db_file)["sc_settings"]
+
+
+# ---------- Docker 비특권 실행 (#10) ----------
+
+def test_dockerfile_runs_as_a_fixed_non_root_user():
+    from pathlib import Path
+    dockerfile = Path(__file__).resolve().parent.parent.joinpath("Dockerfile").read_text(encoding="utf-8")
+    assert "groupadd -g 10001" in dockerfile
+    assert "useradd -u 10001" in dockerfile
+    assert "USER 10001:10001" in dockerfile
+    assert "chown 10001:10001 /data" in dockerfile
