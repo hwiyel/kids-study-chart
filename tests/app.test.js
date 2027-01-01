@@ -171,3 +171,50 @@ test('처음 켠 서버에는 예시 데이터가 채워진다', async (t) => {
   assert.equal(state.sc_items.length, 6);
   assert.ok(!('parent_pin' in state.sc_settings));
 });
+
+const tintedEmojis = (app, sel) => [...app.window.document.querySelectorAll(sel + ' .theme-emoji-cat')].map((e) => e.textContent);
+
+test('아이가 고양이 테마를 고르면 화면과 칭호가 바뀌고, 다른 기기에서도 그대로다', async (t) => {
+  const { open } = await withFamily(t);
+  const app = await open();
+  const before = app.stars();
+  app.click(app.id('open-theme'));
+  const picks = [...app.window.document.querySelectorAll('[data-role="pick-theme"]')].map((e) => e.dataset.testid.replace('theme-pick-', ''));
+  assert.deepEqual(picks, ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat']);
+  assert.deepEqual(tintedEmojis(app, '.theme-grid'), ['🐱'], '하늘색은 고양이에만');
+  app.click(app.id('theme-pick-cat'));
+  assert.equal(app.text('#toast'), '고양이 세계로 바뀌었어요!', '알림에 노란 고양이가 없다');
+
+  const check = (a) => {
+    assert.ok(a.$('.child-view.t-cat'));
+    assert.deepEqual(tintedEmojis(a, '.child-view'), ['🐱', '🐱', '🐱'], '인사말·아이 버튼·진행 바');
+    assert.equal(a.text(a.id('kid-level')), '낮잠 장인');
+    assert.deepEqual(a.stars(), before, '별은 그대로');
+  };
+  check(app);
+  await app.saved();
+  check(await open());
+});
+
+test('고양이 테마의 마지막 레벨까지 칭호가 있다', async (t) => {
+  const server = await startServer();
+  t.after(() => server.stop());
+  const state = family();
+  state.sc_themes = { [childId]: 'cat' };
+  state.sc_bonus_points[0].delta = 100000;
+  await server.put(state);
+  const app = await openForTest(t, { server, childId, now: NOW });
+  assert.equal(app.text(app.id('kid-level-n')), 'Lv 9');
+  assert.equal(app.text(app.id('kid-level')), '전설의 고양이');
+});
+
+test('부모가 관리 탭에서 고양이 테마로 바꿔도 알림에 노란 고양이가 없다', async (t) => {
+  const { open } = await withFamily(t);
+  const app = await open();
+  await app.toParent('manage');
+  app.click(app.id('theme-opt-k1-cat'));
+  assert.equal(app.text('#toast'), '첫째의 세계를 고양이로 바꿨어요');
+  assert.equal(app.text('[data-role="theme-now"]'), '🐱 고양이');
+  app.click(app.id('theme-opt-k1-dino'));
+  assert.match(app.text('#toast'), /🦕 공룡/, '다른 테마의 알림은 그대로');
+});

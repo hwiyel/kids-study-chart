@@ -3392,6 +3392,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   };
   var THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat'];
   function themeEmoji(T) { return h('span', { class: 'theme-emoji theme-emoji-' + T.key, text: T.emoji }); }
+  /* 알림 글에는 색 필터를 걸 수 없어서, 노란 고양이가 나오지 않게 고양이만 이름으로 적는다 */
+  function themeText(T) { return (T.key === 'cat' ? '' : T.emoji + ' ') + T.label; }
   var DEFAULT_CHILD_THEME = { c_first: 'space', c_second: 'dino' };
 
   function themeOfChild(childId) {
@@ -3600,7 +3602,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           on: { click: function () {
             if (themeOfChild(child.id) === k) return;
             setThemeOfChild(child.id, k);
-            toast(child.name + '의 세계를 ' + tt.emoji + ' ' + tt.label + '로 바꿨어요');
+            toast(child.name + '의 세계를 ' + themeText(tt) + '로 바꿨어요');
             render();
           } }
         }, h('span', { class: 'tc-emoji', attrs: { 'aria-hidden': 'true' } }, themeEmoji(tt)), tt.label));
@@ -3758,7 +3760,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           on: { click: function () {
             setThemeOfChild(child.id, k);
             closeSheet();
-            toast(tt.emoji + ' ' + tt.label + ' 세계로 바뀌었어요!');
+            toast(themeText(tt) + ' 세계로 바뀌었어요!');
             playCheer(k, 'all');
             render();
           } }
