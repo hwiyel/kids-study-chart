@@ -248,3 +248,20 @@ test('관리 탭에서 JSON 백업을 가져오면 서버까지 복원되고 옛
   const verify = await fetch(server.url + 'api/pin/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: '0000' }) });
   assert.equal((await verify.json()).valid, true, '지금 PIN이 그대로다');
 });
+
+test('두 기기가 같은 날 동시에 체크해도 둘 다 남는다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const a = await open();
+  const b = await open();
+  b.check('a');
+  await b.saved();
+  /* a는 b의 변경을 아직 못 받은 상태에서 같은 날짜 키를 바꾼다 — 충돌 후 병합돼야 한다 */
+  a.check('p');
+  await until(async () => {
+    const recs = (await server.state())['sc_rec_' + TODAY] || [];
+    return recs.some((r) => r.item_id === 'a') && recs.some((r) => r.item_id === 'p');
+  }, '두 기기 기록이 모두 서버에 남음');
+  await a.saved();
+  assert.equal(a.stars().total, 401, '병합된 화면에서도 별이 쌓인다');
+  assert.deepEqual((await open()).stars().total, 401);
+});

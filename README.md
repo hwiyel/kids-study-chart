@@ -77,8 +77,8 @@ DB_PATH=./data/study_chart.db gunicorn -w 1 --threads 4 --worker-class gthread -
 | --- | --- | --- |
 | `GET` | `/` | 앱 페이지(`public/index.html`) |
 | `GET` | `/api/health` | 상태 확인 → `{"ok": true}`. DB 파일을 열 수 없거나 테이블이 없으면 `503`과 `{"ok": false}`(새로 설치한 뒤 앱을 한 번 열기 전에도 503) |
-| `GET` | `/api/state` | 앱 상태(`sc_*` 키만) → `{"ok": true, "state": {키: 값, ...}, "pin_is_default": bool}`. `parent_pin`·`_server_*` 내부 키는 내려주지 않습니다. |
-| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N}`. `sc_*` 외 키는 400 `reserved key`, `sc_settings.parent_pin`은 저장하지 않습니다(PIN은 `/api/pin/change`로만 변경). |
+| `GET` | `/api/state` | 앱 상태(`sc_*` 키만) → `{"ok": true, "state": {키: 값, ...}, "versions": {키: 버전, ...}, "pin_is_default": bool}`. `parent_pin`·`_server_*` 내부 키는 내려주지 않습니다. |
+| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N, "versions": {키: 새 버전, ...}}`(삭제한 키는 `0`). 본문에 `"base_versions": {키: 버전}`을 넣으면 현재 버전과 다를 때 아무것도 쓰지 않고 `409 conflict`를 돌려줍니다. `sc_*` 외 키는 400 `reserved key`, `sc_settings.parent_pin`은 저장하지 않습니다(PIN은 `/api/pin/change`로만 변경). |
 | `POST` | `/api/pin/verify` | `{"pin": "1234"}` → `{"ok": true, "valid": true/false}`. 서버 해시(또는 아직 안 바꿨으면 기본 `0000`)와 비교 |
 | `POST` | `/api/pin/change` | `{"current_pin": "0000", "new_pin": "1234"}` → `{"ok": true, "pin_is_default": false}`. 현재 PIN이 틀리면 403 |
 
@@ -95,12 +95,12 @@ curl -X PUT http://localhost:8090/api/state \
 # {"ok":true,"updated":1}
 ```
 
-- SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`
+- SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)` — 예전 DB는 기동 후 첫 요청 때 `version` 컬럼이 자동으로 추가됩니다.
 - DB 경로는 환경변수 `DB_PATH` 로 바꿀 수 있습니다. (기본값 `/data/study_chart.db`)
 - **부모 PIN 저장**: 서버는 PIN을 평문으로 저장·반환하지 않습니다. `kv`의 보호 키 `_server_pin_hash`에 PBKDF2-HMAC-SHA256(랜덤 salt, 120,000회) 해시만 저장하고, `/api/pin/verify`·`/api/pin/change`로만 검증·변경합니다. 예전 DB에 `sc_settings.parent_pin` 평문이 있으면 기동 후 첫 요청·PIN 요청 때 자동으로 해시로 옮기고 평문을 지웁니다(기본값 `0000`이면 해시 없이 기본 PIN으로 유지). JSON 내보내기(`buildExportJSON`)에도 `parent_pin`은 포함되지 않습니다.
 - 요청 본문 크기 상한은 환경변수 `MAX_CONTENT_LENGTH`(바이트, 기본 `5242880` = 5MB), 키 하나의 값 크기 상한은 `MAX_VALUE_BYTES`(바이트, 기본 `524288` = 512KB)입니다. 넘으면 `413`과 `{"ok": false, "error": "payload too large"}`(또는 `"value too large"`)를 돌려줍니다.
 - 잘못된 JSON·형식은 `400`, 서버 내부 오류는 `500`과 `{"ok": false, "error": "internal server error"}`로만 응답합니다. 오류 상세(트레이스백)는 서버 로그에만 남습니다.
-- 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. (가족 단위 사용을 전제로 한 마지막 쓰기 우선 방식입니다.)
+- 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. 저장할 때는 알고 있는 키별 버전(`base_versions`)을 함께 보내고, 다른 기기가 먼저 바꿨으면 서버가 `409`로 거절합니다. 그러면 최신 상태를 받아 기록은 (날짜·아이·항목) 단위로, 그 밖의 목록은 id 단위로, 설정류는 키 단위로 병합해 다시 보내므로 동시 체크가 서로를 덮지 않습니다. 단, 한쪽이 지우고 다른 쪽이 고친 항목은 고친 쪽이 남습니다.
 
 ---
 

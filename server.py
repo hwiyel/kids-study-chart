@@ -2,10 +2,15 @@
 
 - public/index.html 정적 서빙
 - GET  /api/health  -> {"ok": true}, DB를 열 수 없거나 kv 테이블이 없으면 503 {"ok": false}
-- GET  /api/state   -> {"ok": true, "state": {key: value, ...}, "pin_is_default": bool}
+- GET  /api/state   -> {"ok": true, "state": {key: value, ...}, "versions": {key: N, ...},
+                         "pin_is_default": bool}
                         (sc_* 키만 반환하고 parent_pin·_server_* 내부 키는 절대 내려보내지 않는다)
 - PUT  /api/state   -> 요청 JSON의 키-값을 kv 테이블에 upsert (값이 null이면 삭제)
-                        -> {"ok": true, "updated": N}
+                        -> {"ok": true, "updated": N, "versions": {key: N, ...}} (삭제한 키는 0)
+                        본문에 "base_versions": {key: N}을 넣으면 그 키들의 현재 버전이
+                        다를 때 아무것도 쓰지 않고 409 {"ok": false, "error": "conflict",
+                        "keys": [...], "versions": {...}}를 돌려준다(동시 수정 감지).
+                        base_versions가 없는 키는 검사하지 않는다(구버전 클라이언트 호환).
                         (sc_* 외 키는 400. sc_settings.parent_pin은 무시하며 이 경로로 PIN을 바꿀 수 없다)
 - POST /api/pin/verify -> {"pin": "1234"} -> {"ok": true, "valid": bool}
 - POST /api/pin/change -> {"current_pin": "0000", "new_pin": "1234"} -> {"ok": true, "pin_is_default": false}
@@ -90,10 +95,15 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS kv (
                 key        TEXT PRIMARY KEY,
                 value      TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                version    INTEGER NOT NULL DEFAULT 1
             )
             """
         )
+        # 예전 DB에는 version 컬럼이 없다 — 동시 수정 감지용으로 한 번만 추가한다.
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(kv)").fetchall()}
+        if "version" not in cols:
+            conn.execute("ALTER TABLE kv ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
         conn.commit()
     finally:
         conn.close()
@@ -172,12 +182,16 @@ def _read_pin_record(conn):
     return record if isinstance(record, dict) else None
 
 
-def _upsert_kv(conn, key: str, raw: str, ts: str) -> None:
-    conn.execute(
-        "INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+def _upsert_kv(conn, key: str, raw: str, ts: str) -> int:
+    """키를 upsert하고 새 버전을 돌려준다(처음 쓰면 1, 덮어쓸 때마다 +1)."""
+    row = conn.execute(
+        "INSERT INTO kv (key, value, updated_at, version) VALUES (?, ?, ?, 1) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+        "updated_at = excluded.updated_at, version = kv.version + 1 "
+        "RETURNING version",
         (key, raw, ts),
-    )
+    ).fetchone()
+    return int(row[0])
 
 
 def _strip_parent_pin(settings):
@@ -282,7 +296,7 @@ def get_state():
         conn = connect()
         try:
             migrate_legacy_pin(conn)
-            rows = conn.execute("SELECT key, value FROM kv ORDER BY key").fetchall()
+            rows = conn.execute("SELECT key, value, version FROM kv ORDER BY key").fetchall()
             pin_is_default = _pin_is_default(conn)
         finally:
             conn.close()
@@ -290,7 +304,8 @@ def get_state():
         app.logger.exception("Failed to read state from SQLite")
         return jsonify({"ok": False, "error": "internal server error"}), 500
     state = {}
-    for key, raw in rows:
+    versions = {}
+    for key, raw, version in rows:
         # 내부 보호 키(_server_*)와 앱 상태가 아닌 키는 내보내지 않는다.
         if not key.startswith("sc_"):
             continue
@@ -301,7 +316,8 @@ def get_state():
         if key == "sc_settings":
             value, _ = _strip_parent_pin(value)
         state[key] = value
-    return jsonify({"ok": True, "state": state, "pin_is_default": pin_is_default})
+        versions[key] = int(version)
+    return jsonify({"ok": True, "state": state, "versions": versions, "pin_is_default": pin_is_default})
 
 
 @app.put("/api/state")
@@ -331,6 +347,16 @@ def put_state():
         return jsonify({"ok": False, "error": "JSON object body required"}), 400
     if not isinstance(body, dict):
         return jsonify({"ok": False, "error": "JSON object body required"}), 400
+    # 동시 수정 검사용 base_versions는 저장할 키가 아니므로 먼저 꺼낸다.
+    base_versions = body.pop("base_versions", None)
+    if base_versions is not None:
+        if not isinstance(base_versions, dict) or any(
+            not isinstance(k, str) or not isinstance(v, int) or isinstance(v, bool) or v < 0
+            for k, v in base_versions.items()
+        ):
+            return jsonify({"ok": False, "error": "invalid base_versions"}), 400
+    else:
+        base_versions = {}
     # {"state": {...}} 형태도 허용
     if set(body.keys()) == {"state"} and isinstance(body["state"], dict):
         body = body["state"]
@@ -373,23 +399,39 @@ def put_state():
         conn = connect()
         try:
             migrate_legacy_pin(conn)
-            with conn:
+            # 충돌 검사와 쓰기를 한 트랜잭션으로 묶는다(BEGIN IMMEDIATE로 쓰기 락을 먼저 잡음).
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                current = {}
+                conflicts = []
+                for key, _value in items:
+                    row = conn.execute("SELECT version FROM kv WHERE key = ?", (key,)).fetchone()
+                    current[key] = int(row[0]) if row else 0
+                    if key in base_versions and base_versions[key] != current[key]:
+                        conflicts.append(key)
+                if conflicts:
+                    conn.rollback()
+                    return jsonify({
+                        "ok": False, "error": "conflict", "keys": conflicts, "versions": current,
+                    }), 409
+                new_versions = {}
                 for key, value in items:
                     if value is None:
                         conn.execute("DELETE FROM kv WHERE key = ?", (key,))
+                        new_versions[key] = 0
                     else:
                         raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-                        conn.execute(
-                            "INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) "
-                            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                            (key, raw, ts),
-                        )
+                        new_versions[key] = _upsert_kv(conn, key, raw, ts)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
         finally:
             conn.close()
     except Exception:  # pragma: no cover
         app.logger.exception("Failed to write state to SQLite")
         return jsonify({"ok": False, "error": "internal server error"}), 500
-    return jsonify({"ok": True, "updated": len(items)})
+    return jsonify({"ok": True, "updated": len(items), "versions": new_versions})
 
 
 @app.post("/api/pin/verify")
@@ -399,6 +441,7 @@ def verify_pin():
         return jsonify({"ok": False, "error": "JSON object with pin required"}), 400
     pin = body["pin"]
     try:
+        ensure_db()
         conn = connect()
         try:
             migrate_legacy_pin(conn)
@@ -423,6 +466,7 @@ def change_pin():
     if not isinstance(current_pin, str):
         return jsonify({"ok": False, "error": "current_pin required"}), 400
     try:
+        ensure_db()
         conn = connect()
         try:
             migrate_legacy_pin(conn)

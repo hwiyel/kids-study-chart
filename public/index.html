@@ -1897,7 +1897,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
   var SYNC_RETRY_MAX_MS = 30000;
   var sync = {
     server: false, dirty: {}, timer: null, flushTimer: null, retryTimer: null,
-    retryMs: 0, pushing: false, failStreak: 0, warned: false, lastError: ''
+    retryMs: 0, pushing: false, failStreak: 0, warned: false, lastError: '',
+    /* versions: 서버 키별 버전, base: 마지막으로 서버와 맞춘 값(충돌 병합의 기준),
+       force: base 검사를 건너뛰고 덮어쓸 키(백업 복원처럼 의도적인 전체 교체) */
+    versions: {}, base: {}, force: {}
   };
 
   function markDirty(key) {
@@ -1984,7 +1987,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
     if (j.state && typeof j.state === 'object' && !Array.isArray(j.state)) return j.state;
     var copy = {};
-    Object.keys(j).forEach(function (k) { if (k !== 'ok' && k !== 'updated') copy[k] = j[k]; });
+    Object.keys(j).forEach(function (k) { if (k !== 'ok' && k !== 'updated' && k !== 'versions' && k !== 'pin_is_default') copy[k] = j[k]; });
     return copy;
   }
   function sameState(a, b) {
@@ -1995,6 +1998,84 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       if (JSON.stringify(a[ka[i]]) !== JSON.stringify(b[kb[i]])) return false;
     }
     return true;
+  }
+  function cloneJSON(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+  function deepEqualJSON(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  function isPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  /* 서버에서 받은 상태를 병합 기준(base)과 버전으로 기억한다 */
+  function rememberServerState(state, versions) {
+    sync.base = {};
+    Object.keys(state || {}).forEach(function (k) { if (isSyncKey(k)) sync.base[k] = cloneJSON(state[k]); });
+    if (versions && typeof versions === 'object') {
+      sync.versions = {};
+      Object.keys(versions).forEach(function (k) { if (isSyncKey(k)) sync.versions[k] = versions[k]; });
+    }
+  }
+  function readLocalValue(k) {
+    var raw = rawStorage.getItem(k);
+    if (raw === null) return undefined;
+    try { return JSON.parse(raw); } catch (e) { return raw; }
+  }
+  function writeLocalValue(k, v) {
+    try {
+      if (v === undefined || (k.indexOf(store.keys.rec) === 0 && Array.isArray(v) && !v.length)) {
+        rawStorage.removeItem(k);
+      } else {
+        rawStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
+      }
+    } catch (e) { /* ignore */ }
+  }
+  /* 충돌 병합: base(마지막 동기화 값)와 비교해 한쪽만 바꾼 것은 그쪽을, 양쪽 다 바꾼
+     배열은 항목 단위(기록은 날짜+아이+항목, 그 밖은 id)로, 객체는 키 단위로 합친다.
+     양쪽 다 바꾼 같은 항목은 기록이면 updated_at이 늦은 쪽, 그 밖은 이 기기 쪽을 남긴다.
+     한쪽이 지우고 다른 쪽이 고친 항목은 고친 쪽을 남긴다(데이터 보존 우선). */
+  function entityKeyOf(key, x) {
+    if (!isPlainObj(x)) return JSON.stringify(x);
+    if (key.indexOf(store.keys.rec) === 0) return [x.date, x.child_id, x.item_id].join('|');
+    if (x.id) return 'id:' + x.id;
+    return JSON.stringify(x);
+  }
+  function mergeValue(key, base, local, server) {
+    if (deepEqualJSON(local, base)) return cloneJSON(server);
+    if (deepEqualJSON(server, base)) return cloneJSON(local);
+    if (local === undefined && Array.isArray(server)) local = [];
+    if (server === undefined && Array.isArray(local)) server = [];
+    if (local === undefined && isPlainObj(server)) local = {};
+    if (server === undefined && isPlainObj(local)) server = {};
+    if (Array.isArray(local) && Array.isArray(server)) {
+      var bMap = {}, lMap = {}, sMap = {}, order = [];
+      (Array.isArray(base) ? base : []).forEach(function (x) { bMap[entityKeyOf(key, x)] = x; });
+      local.forEach(function (x) { var id = entityKeyOf(key, x); lMap[id] = x; order.push(id); });
+      server.forEach(function (x) {
+        var id = entityKeyOf(key, x);
+        sMap[id] = x;
+        if (!Object.prototype.hasOwnProperty.call(lMap, id)) order.push(id);
+      });
+      var out = [];
+      order.forEach(function (id) {
+        var b = bMap[id], l = lMap[id], sv = sMap[id], pick;
+        if (deepEqualJSON(l, b)) pick = sv;
+        else if (deepEqualJSON(sv, b)) pick = l;
+        else if (l === undefined) pick = sv;
+        else if (sv === undefined) pick = l;
+        else if (key.indexOf(store.keys.rec) === 0 && String(sv.updated_at || '') > String(l.updated_at || '')) pick = sv;
+        else pick = l;
+        if (pick !== undefined) out.push(cloneJSON(pick));
+      });
+      return out;
+    }
+    if (isPlainObj(local) && isPlainObj(server)) {
+      var baseObj = isPlainObj(base) ? base : {};
+      var merged = {}, seen = {};
+      Object.keys(local).concat(Object.keys(server)).forEach(function (k) {
+        if (seen[k]) return;
+        seen[k] = true;
+        var v = mergeValue(key, baseObj[k], local[k], server[k]);
+        if (v !== undefined) merged[k] = v;
+      });
+      return merged;
+    }
+    return cloneJSON(local);
   }
   function applyServerState(state) {
     scKeys().forEach(function (k) {
@@ -2020,7 +2101,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     clearSyncTimeout('retryTimer');
     sync.retryTimer = setTimeout(function () { sync.retryTimer = null; flushDirty(false); }, sync.retryMs);
   }
-  function flushDirty(keepalive) {
+  function flushDirty(keepalive, attempt) {
     if (!sync.server) return;
     var keys = Object.keys(sync.dirty);
     if (!keys.length) return;
@@ -2030,19 +2111,32 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     clearSyncTimeout('flushTimer');
     sync.dirty = {};
     var payload = {};
+    var baseVersions = {};
     keys.forEach(function (k) {
       var raw = rawStorage.getItem(k);
       if (raw === null) payload[k] = null;
       else { try { payload[k] = JSON.parse(raw); } catch (e) { payload[k] = raw; } }
+      /* force 키(백업 복원)는 검사 없이 덮어쓰고, 그 밖은 알고 있는 서버 버전을 실어 보낸다 */
+      if (!sync.force[k]) baseVersions[k] = sync.versions[k] || 0;
     });
+    var body = Object.assign({}, payload, { base_versions: baseVersions });
     sync.pushing = true;
-    var opts = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
+    var opts = { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
     if (keepalive) opts.keepalive = true;
     fetch('api/state', opts)
       .then(function (r) {
-        if (!r.ok) {
-          var err = new Error('HTTP ' + r.status);
-          err.status = r.status;
+        return r.json().catch(function () { return null; }).then(function (j) { return { status: r.status, ok: r.ok, body: j }; });
+      })
+      .then(function (res) {
+        if (res.status === 409) {
+          /* 다른 기기가 먼저 바꿨다 — 최신 상태를 받아 병합한 뒤 다시 보낸다 */
+          sync.pushing = false;
+          handleConflict(keys, attempt || 0);
+          return;
+        }
+        if (!res.ok) {
+          var err = new Error('HTTP ' + res.status);
+          err.status = res.status;
           throw err;
         }
         sync.pushing = false;
@@ -2050,6 +2144,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         sync.failStreak = 0;
         sync.warned = false;
         sync.lastError = '';
+        keys.forEach(function (k) {
+          delete sync.force[k];
+          if (payload[k] === null) delete sync.base[k];
+          else sync.base[k] = cloneJSON(payload[k]);
+          if (res.body && res.body.versions && typeof res.body.versions[k] === 'number') {
+            sync.versions[k] = res.body.versions[k];
+          }
+        });
         clearSyncTimeout('retryTimer');
         refreshManageSync();
         if (Object.keys(sync.dirty).length) scheduleFlush(200);
@@ -2079,6 +2181,64 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         refreshManageSync();
       });
   }
+  /* 409 충돌 처리: 최신 서버 상태를 받아, 보내려던 키는 base 기준 3방향 병합하고
+     그 밖의 키는 서버 값으로 맞춘 뒤 다시 전송한다. */
+  function handleConflict(keys, attempt) {
+    if (attempt >= 3) {
+      keys.forEach(function (k) { sync.dirty[k] = true; });
+      toast('다른 기기와 동시에 바뀌어 저장이 늦어지고 있어요. 자동으로 다시 시도할게요.');
+      scheduleRetry();
+      refreshManageSync();
+      return;
+    }
+    fetch('api/state', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        var st = stateFromResponse(j) || {};
+        var incoming = {};
+        Object.keys(st).forEach(function (k) { if (isSyncKey(k)) incoming[k] = st[k]; });
+        var changed = false;
+        /* 보내려던 키 밖의 변경은 서버 값으로 맞춘다(지금 편집 중인 dirty 키는 건드리지 않는다) */
+        Object.keys(incoming).forEach(function (k) {
+          if (keys.indexOf(k) >= 0 || sync.dirty[k]) return;
+          if (!deepEqualJSON(readLocalValue(k), incoming[k])) { writeLocalValue(k, incoming[k]); changed = true; }
+          sync.base[k] = cloneJSON(incoming[k]);
+        });
+        Object.keys(sync.base).forEach(function (k) {
+          if (Object.prototype.hasOwnProperty.call(incoming, k) || keys.indexOf(k) >= 0 || sync.dirty[k]) return;
+          writeLocalValue(k, undefined);
+          delete sync.base[k];
+          changed = true;
+        });
+        /* 보내려던 키는 병합해서 다시 보낸다 */
+        keys.forEach(function (k) {
+          var local = readLocalValue(k);
+          var merged = sync.force[k] ? local : mergeValue(k, sync.base[k], local, incoming[k]);
+          if (!deepEqualJSON(merged, local)) { writeLocalValue(k, merged); changed = true; }
+          if (Object.prototype.hasOwnProperty.call(incoming, k)) sync.base[k] = cloneJSON(incoming[k]);
+          else delete sync.base[k];
+          sync.dirty[k] = true;
+        });
+        if (j && j.versions) {
+          Object.keys(j.versions).forEach(function (k) { if (isSyncKey(k)) sync.versions[k] = j.versions[k]; });
+          keys.forEach(function (k) {
+            if (!Object.prototype.hasOwnProperty.call(j.versions, k)) sync.versions[k] = 0;
+          });
+        }
+        if (changed) {
+          db = loadDb();
+          sanitizeServerDbPin();
+          if (state.childId && !childById(state.childId)) state.childId = '';
+          render(false);
+        }
+        flushDirty(false, attempt + 1);
+      })
+      .catch(function () {
+        keys.forEach(function (k) { sync.dirty[k] = true; });
+        scheduleRetry();
+        refreshManageSync();
+      });
+  }
   function pullFromServer(force) {
     if (!sync.server || sync.pushing || Object.keys(sync.dirty).length) return;
     if (!force) {
@@ -2098,6 +2258,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         if (!st || sync.pushing || Object.keys(sync.dirty).length) return;
         var incoming = {};
         Object.keys(st).forEach(function (k) { if (isSyncKey(k)) incoming[k] = st[k]; });
+        rememberServerState(incoming, j && j.versions);
         if (sameState(localSnapshot(), incoming)) return;
         applyServerState(incoming);
         db = loadDb();
@@ -5190,6 +5351,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     ok = store.saveBonus(db.bonus) && ok;
     try { storage.setItem(store.keys.seeded, '1'); } catch (e) { ok = false; }
     persistAllRecords(); /* 옛 날짜 키 삭제까지 dirty로 표시돼 서버에도 반영된다 */
+    /* 복원은 의도적인 전체 교체라 동시 수정 병합으로 옛 데이터가 되살아나지 않게 force로 보낸다 */
+    Object.keys(sync.dirty).forEach(function (k) { sync.force[k] = true; });
     sanitizeServerDbPin();
     if (state.childId && !childById(state.childId)) { state.childId = ''; writeSession('sc_child_id', ''); }
     if (!ok) {
@@ -5226,12 +5389,13 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     setInterval(function () { if (document.visibilityState === 'visible') pullFromServer(false); }, 15000);
     window.addEventListener('focus', function () { pullFromServer(false); });
   }
-  function finishBoot(serverState, pinIsDefault) {
+  function finishBoot(serverState, pinIsDefault, versions) {
     if (booted) return;
     booted = true;
     clearTimeout(bootTimer);
     if (serverState) {
       sync.server = true;
+      rememberServerState(serverState, versions);
       if (typeof pinIsDefault === 'boolean') pinInfo.is_default = pinIsDefault;
       pinInfo.locked_offline = false;
       writeLocalFlag(PIN_SERVER_MARK, '1');
@@ -5269,7 +5433,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       .then(function (j) {
         var st = stateFromResponse(j);
         if (!st) throw new Error('bad state');
-        finishBoot(st, j && typeof j.pin_is_default === 'boolean' ? j.pin_is_default : undefined);
+        finishBoot(st, j && typeof j.pin_is_default === 'boolean' ? j.pin_is_default : undefined, j && j.versions);
       })
       .catch(function () { finishBoot(null); });
   } catch (e) { finishBoot(null); }
