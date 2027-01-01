@@ -172,43 +172,49 @@ test('처음 켠 서버에는 예시 데이터가 채워진다', async (t) => {
   assert.ok(!('parent_pin' in state.sc_settings));
 });
 
-test('아이가 뱀 테마를 고르면 화면과 칭호가 바뀌고, 다른 기기에서도 그대로다', async (t) => {
-  const { open } = await withFamily(t);
-  const app = await open();
-  const before = app.stars();
-  app.click(app.id('open-theme'));
-  app.click(app.id('theme-pick-snake'));
-  assert.equal(app.text('#toast'), '🐍 뱀 세계로 바뀌었어요!');
+const NEW_THEMES = [
+  { key: 'snake', emoji: '🐍', label: '뱀', level4: '똬리 장인', level9: '전설의 뱀' },
+  { key: 'chem', emoji: '🧪', label: '화학', level4: '색깔 변신술사', level9: '화학의 전설' }
+];
+for (const T of NEW_THEMES) {
+  test(`아이가 ${T.label} 테마를 고르면 화면과 칭호가 바뀌고, 다른 기기에서도 그대로다`, async (t) => {
+    const { open } = await withFamily(t);
+    const app = await open();
+    const before = app.stars();
+    app.click(app.id('open-theme'));
+    app.click(app.id('theme-pick-' + T.key));
+    assert.equal(app.text('#toast'), `${T.emoji} ${T.label} 세계로 바뀌었어요!`);
 
-  const check = (a) => {
-    assert.ok(a.$('.child-view.t-snake'));
-    assert.equal(a.text('.hello-emoji'), '🐍');
-    assert.equal(a.text(a.id('kid-level')), '똬리 장인');
-    assert.deepEqual(a.stars(), before, '별은 그대로');
-  };
-  check(app);
-  await app.saved();
-  check(await open());
-});
+    const check = (a) => {
+      assert.ok(a.$('.child-view.t-' + T.key));
+      assert.equal(a.text('.hello-emoji'), T.emoji);
+      assert.equal(a.text(a.id('kid-level')), T.level4);
+      assert.deepEqual(a.stars(), before, '별은 그대로');
+    };
+    check(app);
+    await app.saved();
+    check(await open());
+  });
 
-test('뱀 테마의 마지막 레벨까지 칭호가 있다', async (t) => {
-  const server = await startServer();
-  t.after(() => server.stop());
-  const state = family();
-  state.sc_themes = { [childId]: 'snake' };
-  state.sc_bonus_points[0].delta = 100000;
-  await server.put(state);
-  const app = await openForTest(t, { server, childId, now: NOW });
-  assert.equal(app.text(app.id('kid-level-n')), 'Lv 9');
-  assert.equal(app.text(app.id('kid-level')), '전설의 뱀');
-});
+  test(`${T.label} 테마의 마지막 레벨까지 칭호가 있다`, async (t) => {
+    const server = await startServer();
+    t.after(() => server.stop());
+    const state = family();
+    state.sc_themes = { [childId]: T.key };
+    state.sc_bonus_points[0].delta = 100000;
+    await server.put(state);
+    const app = await openForTest(t, { server, childId, now: NOW });
+    assert.equal(app.text(app.id('kid-level-n')), 'Lv 9');
+    assert.equal(app.text(app.id('kid-level')), T.level9);
+  });
+}
 
 test('관리 탭에서 테마를 바꾸면 이름에 맞는 조사(로/으로)로 알린다', async (t) => {
   const { open } = await withFamily(t);
   const app = await open();
   await app.toParent('manage');
   const said = {};
-  for (const key of ['dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake', 'space']) {
+  for (const key of ['dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake', 'chem', 'space']) {
     app.click(app.id('theme-opt-k1-' + key));
     said[key] = app.text('#toast');
   }
@@ -219,11 +225,12 @@ test('관리 탭에서 테마를 바꾸면 이름에 맞는 조사(로/으로)�
     racing: '첫째의 세계를 🏎️ 레이싱으로 바꿨어요',
     cat: '첫째의 세계를 고양이로 바꿨어요',
     snake: '첫째의 세계를 🐍 뱀으로 바꿨어요',
+    chem: '첫째의 세계를 🧪 화학으로 바꿨어요',
     space: '첫째의 세계를 🚀 우주로 바꿨어요'
   });
 });
 
-test('테마를 고른 적 없는 아이의 기본 테마는 뱀이 생겨도 그대로다', async (t) => {
+test('테마를 고른 적 없는 아이의 기본 테마는 새 테마가 생겨도 그대로다', async (t) => {
   const server = await startServer();
   t.after(() => server.stop());
   const state = family();
@@ -243,7 +250,7 @@ test('아이가 고양이 테마를 고르면 화면과 칭호가 바뀌고, 다
   const before = app.stars();
   app.click(app.id('open-theme'));
   const picks = [...app.window.document.querySelectorAll('[data-role="pick-theme"]')].map((e) => e.dataset.testid.replace('theme-pick-', ''));
-  assert.deepEqual(picks, ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake']);
+  assert.deepEqual(picks, ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake', 'chem']);
   assert.deepEqual(tintedEmojis(app, '.theme-grid'), ['🐱'], '하늘색은 고양이에만');
   app.click(app.id('theme-pick-cat'));
   assert.equal(app.text('#toast'), '고양이 세계로 바뀌었어요!', '알림에 노란 고양이가 없다');

@@ -245,6 +245,27 @@
       radial-gradient(circle at -24px 132px,transparent 20.5px,rgba(255,255,255,.06) 21px 27px,transparent 27.5px);
     --k-pattern-size:96px 132px;
   }
+  .t-chem{
+    --k-bg:linear-gradient(165deg,#571f45 0%,#7f2f63 52%,#3d1531 100%);
+    --k-ground:#501c3f;
+    --k-card:#f8f1f4;
+    --k-card-ink:#43203a;
+    --k-sub:#6c5063;
+    --k-chip:#efdde7;
+    --k-accent:#a9e3cb;
+    --k-accent-ink:#15433a;
+    --k-accent-soft:#d2f0e3;
+    --k-track:rgba(67,32,58,.14);
+    --k-head:#fbf0f6;
+    --k-head-sub:rgba(251,240,246,.84);
+    --k-glass:rgba(32,6,24,.42);
+    --k-glass-line:rgba(255,255,255,.16);
+    --k-shadow:0 5px 0 rgba(30,6,22,.44);
+    --k-shadow-soft:0 10px 26px rgba(22,4,16,.34);
+    /* 벤젠 고리와 물 분자, 거품 */
+    --k-pattern:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='168' height='156'%3E%3Cg fill='none' stroke='white' stroke-opacity='.085' stroke-width='3' stroke-linejoin='round'%3E%3Cpath d='M46 32l17.3 10v20L46 72 28.7 62V42zM63.3 62l16 9.2M46 32V20'/%3E%3Ccircle cx='46' cy='52' r='9'/%3E%3Ccircle cx='84.5' cy='74' r='6'/%3E%3Ccircle cx='46' cy='14' r='5.5'/%3E%3Cpath d='M116 122l-9 6M130 122l9 6'/%3E%3Ccircle cx='123' cy='117' r='8'/%3E%3Ccircle cx='102.5' cy='131' r='5'/%3E%3Ccircle cx='143.5' cy='131' r='5'/%3E%3Ccircle cx='130' cy='42' r='4.5'/%3E%3Ccircle cx='142' cy='28' r='3'/%3E%3Ccircle cx='34' cy='122' r='3.5'/%3E%3C/g%3E%3C/svg%3E");
+    --k-pattern-size:168px 156px;
+  }
   .t-pick{
     --k-bg:linear-gradient(165deg,#1c2430 0%,#2b3848 52%,#151c26 100%);
     --k-ground:#1a222d;
@@ -277,6 +298,7 @@
     .t-racing{ --k-bg:linear-gradient(165deg,#35201d 0%,#4a2c27 52%,#241513 100%); --k-ground:#331e1c; }
     .t-cat{ --k-bg:linear-gradient(165deg,#38271e 0%,#51382a 52%,#281b14 100%); --k-ground:#35251c; }
     .t-snake{ --k-bg:linear-gradient(165deg,#0f303b 0%,#174856 52%,#0a222a 100%); --k-ground:#0f2c36; }
+    .t-chem{ --k-bg:linear-gradient(165deg,#3f1632 0%,#5c2148 52%,#2a0e22 100%); --k-ground:#3a142e; }
     .t-pick{ --k-bg:linear-gradient(165deg,#131922 0%,#1c2632 52%,#0e131a 100%); --k-ground:#131922; }
   }
 
@@ -306,6 +328,7 @@
   html.kid-mode[data-kid-theme="racing"] body{background:#452a27}
   html.kid-mode[data-kid-theme="cat"] body{background:#463227}
   html.kid-mode[data-kid-theme="snake"] body{background:#143b48}
+  html.kid-mode[data-kid-theme="chem"] body{background:#501c3f}
   html.kid-mode[data-kid-theme="pick"] body{background:#1a222d}
   @media (prefers-color-scheme: dark){
     html.kid-mode[data-kid-theme="space"] body{background:#151925}
@@ -315,6 +338,7 @@
     html.kid-mode[data-kid-theme="racing"] body{background:#331e1c}
     html.kid-mode[data-kid-theme="cat"] body{background:#35251c}
     html.kid-mode[data-kid-theme="snake"] body{background:#0f2c36}
+    html.kid-mode[data-kid-theme="chem"] body{background:#3a142e}
     html.kid-mode[data-kid-theme="pick"] body{background:#131922}
   }
   button,input,select,textarea{font:inherit;color:inherit;font-family:inherit}
@@ -866,7 +890,6 @@
   /* 내 세계 고르기 시트 */
   .theme-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   .theme-pick{appearance:none;-webkit-appearance:none;position:relative;min-height:84px;border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:18px;color:#fff;background:var(--k-bg);border:2px solid var(--k-glass-line);box-shadow:inset 0 0 0 999px rgba(0,0,0,.16), 0 4px 0 rgba(0,0,0,.2);padding:10px}
-  .theme-pick:last-child:nth-child(odd){grid-column:1 / -1}
   .theme-pick:active{transform:scale(.97)}
   .theme-pick.on{border-color:var(--k-accent);box-shadow:inset 0 0 0 999px rgba(0,0,0,.08), 0 0 0 3px var(--k-accent), 0 4px 0 rgba(0,0,0,.2)}
   .theme-pick .tp-emoji{font-size:34px;line-height:1}
@@ -3426,9 +3449,17 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       levelTitles: ['아기 뱀', '풀숲 탐험가', '스르륵 선수', '똬리 장인', '허물벗기 고수', '정글 길잡이', '방울 연주가', '뱀 대장', '전설의 뱀'],
       confetti: ['#ecd577', '#f1e6b4', '#a3c585', '#f5f3e2', '#7fb5bf'],
       scene: ['🐍', '🌴', '🍃'], notes: [293.66, 369.99, 440, 587.33], wave: 'triangle'
+    },
+    chem: {
+      key: 'chem', emoji: '🧪', label: '화학', accent: '#a9e3cb', accentInk: '#15433a',
+      cheers: ['보글보글! 성공!', '펑! 멋진 반응!', '실험 대성공!', '반짝! 색이 변했어요!'],
+      allDone: '오늘 실험 끝! 대성공이에요 🎉',
+      levelTitles: ['꼬마 조수', '비커 지킴이', '거품 연구원', '색깔 변신술사', '결정 수집가', '분자 건축가', '실험실 대장', '천재 화학자', '화학의 전설'],
+      confetti: ['#a9e3cb', '#f0a9cc', '#f3dc8c', '#f8f1f4', '#8fc9e6'],
+      scene: ['⚗️', '🧪', '🔬'], notes: [783.99, 1046.5, 880, 1318.51], wave: 'sine'
     }
   };
-  var THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake'];
+  var THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat', 'snake', 'chem'];
   /* 테마를 고른 적 없는 아이의 기본 테마 순서. 새 테마를 여기에 더하면 그 아이들의 화면이 바뀌므로 THEME_ORDER에만 더한다 */
   var DEFAULT_THEME_ORDER = ['space', 'dino', 'soccer', 'fantasy', 'racing', 'cat'];
   function themeEmoji(T) { return h('span', { class: 'theme-emoji theme-emoji-' + T.key, text: T.emoji }); }
