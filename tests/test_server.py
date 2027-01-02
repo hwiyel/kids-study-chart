@@ -53,7 +53,9 @@ def test_saved_state_comes_back_unchanged(client):
         "sc_day_offs": {"2026-03-01": ""},
         "sc_removed_items": [],
     }
-    assert save(client, body) == {"ok": True, "updated": 5}
+    res = save(client, body)
+    assert res["updated"] == 5
+    assert res["versions"] == {k: 1 for k in body}
     assert load(client) == body
 
 
@@ -187,10 +189,81 @@ def test_pin_never_leaves_the_server_and_state_cannot_change_it(client, db_file)
 def test_old_plain_pin_is_moved_to_a_hash(client, db_file):
     server.init_db()
     conn = sqlite3.connect(db_file)
-    conn.execute("INSERT INTO kv VALUES ('sc_settings', ?, '')",
+    conn.execute("INSERT INTO kv (key, value, updated_at) VALUES ('sc_settings', ?, '')",
                  (json.dumps({"week_start_day": 0, "parent_pin": "4821"}),))
     conn.commit()
     conn.close()
     assert load(client) == {"sc_settings": {"week_start_day": 0}}
     assert verify(client, "4821") and not verify(client, "0000")
     assert "parent_pin" not in raw_rows(db_file)["sc_settings"]
+
+
+# ---------- Docker 비특권 실행 (#10) ----------
+
+def test_dockerfile_runs_as_a_fixed_non_root_user():
+    from pathlib import Path
+    dockerfile = Path(__file__).resolve().parent.parent.joinpath("Dockerfile").read_text(encoding="utf-8")
+    assert "groupadd -g 10001" in dockerfile
+    assert "useradd -u 10001" in dockerfile
+    assert "USER 10001:10001" in dockerfile
+    assert "chown 10001:10001 /data" in dockerfile
+
+
+# ---------- 동시 수정 감지 (낙관적 잠금, #2) ----------
+
+def test_versions_grow_on_each_write_and_reset_on_delete(client):
+    assert save(client, {"sc_items": [1]})["versions"] == {"sc_items": 1}
+    assert save(client, {"sc_items": [2]})["versions"] == {"sc_items": 2}
+    got = client.get("/api/state").get_json()
+    assert got["versions"] == {"sc_items": 2}
+    assert save(client, {"sc_items": None})["versions"] == {"sc_items": 0}
+    assert client.get("/api/state").get_json()["versions"] == {}
+
+
+def test_stale_base_version_conflicts_and_writes_nothing(client):
+    save(client, {"sc_rec_2026-03-17": [RECORD], "sc_items": [{"id": "i1"}]})
+    # 다른 기기가 먼저 같은 날짜를 바꿨다(버전 1 -> 2)
+    save(client, {"sc_rec_2026-03-17": [dict(RECORD, progress_to=20)]})
+    res = client.put("/api/state", json={
+        "sc_rec_2026-03-17": [dict(RECORD, progress_to=99)],
+        "sc_items": [{"id": "i2"}],
+        "base_versions": {"sc_rec_2026-03-17": 1, "sc_items": 1},
+    })
+    assert res.status_code == 409
+    body = res.get_json()
+    assert body["error"] == "conflict" and body["keys"] == ["sc_rec_2026-03-17"]
+    assert body["versions"]["sc_rec_2026-03-17"] == 2
+    state = load(client)
+    assert state["sc_rec_2026-03-17"][0]["progress_to"] == 20, "충돌한 키는 덮지 않는다"
+    assert state["sc_items"] == [{"id": "i1"}], "충돌이 있으면 다른 키도 함께 쓰지 않는다(원자적)"
+    assert "base_versions" not in state, "base_versions 자체는 저장하지 않는다"
+
+
+def test_base_version_zero_means_the_key_must_not_exist_yet(client):
+    save(client, {"sc_rec_2026-03-17": [RECORD]})
+    res = client.put("/api/state", json={"sc_rec_2026-03-17": [], "base_versions": {"sc_rec_2026-03-17": 0}})
+    assert res.status_code == 409
+    res = client.put("/api/state", json={"sc_rec_2026-03-18": [], "base_versions": {"sc_rec_2026-03-18": 0}})
+    assert res.status_code == 200 and res.get_json()["versions"] == {"sc_rec_2026-03-18": 1}
+
+
+def test_matching_base_version_and_missing_base_both_save(client):
+    save(client, {"sc_items": [1]})
+    res = client.put("/api/state", json={"sc_items": [2], "base_versions": {"sc_items": 1}})
+    assert res.status_code == 200 and res.get_json()["versions"] == {"sc_items": 2}
+    # base_versions가 없는 구버전 클라이언트는 검사 없이 저장된다
+    assert save(client, {"sc_items": [3]})["versions"] == {"sc_items": 3}
+    assert client.put("/api/state", json={"sc_items": [], "base_versions": {"sc_items": "1"}}).status_code == 400
+    assert load(client) == {"sc_items": [3]}
+
+
+def test_old_database_without_version_column_is_migrated(client, db_file):
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO kv VALUES ('sc_items', '[1]', '')")
+    conn.commit()
+    conn.close()
+    got = client.get("/api/state").get_json()
+    assert got["state"] == {"sc_items": [1]} and got["versions"] == {"sc_items": 1}
+    assert save(client, {"sc_items": [2]})["versions"] == {"sc_items": 2}

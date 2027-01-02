@@ -24,7 +24,7 @@
 - **보상 상점** — 아이가 모은 별로 보상을 요청하면 부모가 승인/거절. 승인하면 별이 차감됩니다.
 - **가족 공동 목표** — 가족이 함께 모은 별로 채우는 팀 목표.
 - **부모 PIN 관리** — 아이 화면에서 부모 화면으로 돌아올 때 PIN 확인. 기본 PIN은 `0000`.
-- **관리 탭** — 아이 추가·수정·삭제, 항목 추가·수정·삭제, 보상 상점 편집, 아이별 테마, 가족 목표, PIN 변경, JSON/CSV 내보내기.
+- **관리 탭** — 아이 추가·수정·삭제, 항목 추가·수정·삭제, 보상 상점 편집, 아이별 테마, 가족 목표, PIN 변경, JSON/CSV 내보내기, JSON 백업 가져오기(복원).
 - **기기 간 자동 동기화** — Docker 서버에서는 모든 변경이 SQLite에 바로 저장되고 다른 기기와 자동으로 맞춰집니다. 정적 파일로만 열면 이 브라우저(localStorage)에만 저장됩니다.
 
 ---
@@ -34,8 +34,12 @@
 ```bash
 git clone https://github.com/hwiyel/kids-study-chart.git
 cd kids-study-chart
+mkdir -p data
+sudo chown -R 10001:10001 data
 docker compose up -d
 ```
+
+컨테이너는 비특권 사용자(UID/GID `10001`)로 실행됩니다. 데이터 폴더(`./data`)는 바인드 마운트라 이미지 안 권한이 적용되지 않으므로, 위처럼 호스트에서 소유자를 맞춰야 합니다. **기존 설치를 업데이트할 때도** 컨테이너를 내린 뒤 `sudo chown -R 10001:10001 data`를 한 번 실행하세요. 지금까지 root로 만들어진 DB 파일은 그대로 두면 새 컨테이너가 쓰지 못해 저장이 실패합니다.
 
 브라우저에서 `http://<서버 IP>:18090` 을 엽니다.
 
@@ -43,7 +47,7 @@ docker compose up -d
 | --- | --- |
 | 접속 주소 | `http://<서버 IP>:18090` |
 | 기본 부모 PIN | `0000` (관리 탭 → 부모 PIN, 또는 우측 상단 ⚙) |
-| 데이터 파일 | `./data/study_chart.db` (컨테이너 안 `/data/study_chart.db`) |
+| 데이터 파일 | `./data/study_chart.db` (컨테이너 안 `/data/study_chart.db`, 소유자 UID/GID `10001`) |
 | 타임존 | `TZ=Asia/Seoul` |
 
 처음 열면 범용 예시 데이터가 채워집니다. **관리 탭**에서
@@ -73,8 +77,8 @@ DB_PATH=./data/study_chart.db gunicorn -w 1 --threads 4 --worker-class gthread -
 | --- | --- | --- |
 | `GET` | `/` | 앱 페이지(`public/index.html`) |
 | `GET` | `/api/health` | 상태 확인 → `{"ok": true}`. DB 파일을 열 수 없거나 테이블이 없으면 `503`과 `{"ok": false}`(새로 설치한 뒤 앱을 한 번 열기 전에도 503) |
-| `GET` | `/api/state` | 앱 상태(`sc_*` 키만) → `{"ok": true, "state": {키: 값, ...}, "pin_is_default": bool}`. `parent_pin`·`_server_*` 내부 키는 내려주지 않습니다. |
-| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N}`. `sc_*` 외 키는 400 `reserved key`, `sc_settings.parent_pin`은 저장하지 않습니다(PIN은 `/api/pin/change`로만 변경). |
+| `GET` | `/api/state` | 앱 상태(`sc_*` 키만) → `{"ok": true, "state": {키: 값, ...}, "versions": {키: 버전, ...}, "pin_is_default": bool}`. `parent_pin`·`_server_*` 내부 키는 내려주지 않습니다. |
+| `PUT` | `/api/state` | 키-값 upsert. 값이 `null`이면 해당 키 삭제 → `{"ok": true, "updated": N, "versions": {키: 새 버전, ...}}`(삭제한 키는 `0`). 본문에 `"base_versions": {키: 버전}`을 넣으면 현재 버전과 다를 때 아무것도 쓰지 않고 `409 conflict`를 돌려줍니다. `sc_*` 외 키는 400 `reserved key`, `sc_settings.parent_pin`은 저장하지 않습니다(PIN은 `/api/pin/change`로만 변경). |
 | `POST` | `/api/pin/verify` | `{"pin": "1234"}` → `{"ok": true, "valid": true/false}`. 서버 해시(또는 아직 안 바꿨으면 기본 `0000`)와 비교 |
 | `POST` | `/api/pin/change` | `{"current_pin": "0000", "new_pin": "1234"}` → `{"ok": true, "pin_is_default": false}`. 현재 PIN이 틀리면 403 |
 
@@ -91,18 +95,20 @@ curl -X PUT http://localhost:8090/api/state \
 # {"ok":true,"updated":1}
 ```
 
-- SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`
+- SQLite 테이블: `kv(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1)` — 예전 DB는 기동 후 첫 요청 때 `version` 컬럼이 자동으로 추가됩니다.
 - DB 경로는 환경변수 `DB_PATH` 로 바꿀 수 있습니다. (기본값 `/data/study_chart.db`)
 - **부모 PIN 저장**: 서버는 PIN을 평문으로 저장·반환하지 않습니다. `kv`의 보호 키 `_server_pin_hash`에 PBKDF2-HMAC-SHA256(랜덤 salt, 120,000회) 해시만 저장하고, `/api/pin/verify`·`/api/pin/change`로만 검증·변경합니다. 예전 DB에 `sc_settings.parent_pin` 평문이 있으면 기동 후 첫 요청·PIN 요청 때 자동으로 해시로 옮기고 평문을 지웁니다(기본값 `0000`이면 해시 없이 기본 PIN으로 유지). JSON 내보내기(`buildExportJSON`)에도 `parent_pin`은 포함되지 않습니다.
 - 요청 본문 크기 상한은 환경변수 `MAX_CONTENT_LENGTH`(바이트, 기본 `5242880` = 5MB), 키 하나의 값 크기 상한은 `MAX_VALUE_BYTES`(바이트, 기본 `524288` = 512KB)입니다. 넘으면 `413`과 `{"ok": false, "error": "payload too large"}`(또는 `"value too large"`)를 돌려줍니다.
 - 잘못된 JSON·형식은 `400`, 서버 내부 오류는 `500`과 `{"ok": false, "error": "internal server error"}`로만 응답합니다. 오류 상세(트레이스백)는 서버 로그에만 남습니다.
-- 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. (가족 단위 사용을 전제로 한 마지막 쓰기 우선 방식입니다.)
+- 프론트엔드는 로드 시 `GET /api/state`, 변경 시 180ms 디바운스로 `PUT /api/state`, 창 포커스/15초 주기로 `GET` 을 호출해 다른 기기의 변경을 반영합니다. 저장할 때는 알고 있는 키별 버전(`base_versions`)을 함께 보내고, 다른 기기가 먼저 바꿨으면 서버가 `409`로 거절합니다. 그러면 최신 상태를 받아 기록은 (날짜·아이·항목) 단위로, 그 밖의 목록은 id 단위로, 설정류는 키 단위로 병합해 다시 보내므로 동시 체크가 서로를 덮지 않습니다. 단, 한쪽이 지우고 다른 쪽이 고친 항목은 고친 쪽이 남습니다.
 
 ---
 
 ## 백업
 
 모든 기록은 `./data/study_chart.db` 파일 하나에 들어 있습니다. 주기적으로 복사해 두세요.
+
+관리 탭에서 내보낸 JSON 백업은 같은 관리 탭의 **JSON 가져오기**로 다시 불러올 수 있습니다. 가져오면 아이·항목·기록·쉬는 날·보상 상점이 백업 내용으로 바뀌고(서버 동기화 중이면 서버에도 반영), 부모 PIN은 백업 파일에 들어 있지 않아 지금 PIN이 그대로 유지됩니다.
 
 ```bash
 sqlite3 data/study_chart.db ".backup 'backup-$(date +%F).db'"

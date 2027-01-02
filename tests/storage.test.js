@@ -101,3 +101,38 @@ test('CSV 내보내기는 수식으로 읽힐 글자를 막고 숫자는 그대�
   assert.ok(row.includes(',-5,'));
   assert.ok(row.includes('"국어, ""읽기"""'));
 });
+
+test('JSON 백업을 가져오면 기록·쉬는 날·보상 상점이 복원되고 PIN은 가져오지 않는다', () => {
+  const backup = C.buildExportJSON({
+    children: [{ id: 'k1', name: '첫째' }], items: [{ id: 'i1', child_id: 'k1', name: '책읽기' }],
+    removed: [{ id: 'i0', child_id: 'k1' }], records: [RECORD],
+    settings: { week_start_day: 0, parent_pin: '4821', reward_shop_enabled: true },
+    dayOffs: { '2026-03-01': '여행' }, themes: { k1: 'cat' },
+    rewards: [{ id: 'rw1' }], reqs: [{ id: 'q1' }], family: { title: '목표' }, bonus: [{ id: 'b1' }]
+  }, '2026-03-18T00:00:00.000Z');
+  const res = C.parseImportJSON(JSON.parse(JSON.stringify(backup)));
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(res.data.records, [RECORD], 'daily_records가 기록으로 들어온다');
+  assert.deepEqual(res.data.dayOffs, { '2026-03-01': '여행' });
+  assert.deepEqual(res.data.themes, { k1: 'cat' });
+  assert.deepEqual(res.data.rewards, [{ id: 'rw1' }]);
+  assert.deepEqual(res.data.reqs, [{ id: 'q1' }]);
+  assert.deepEqual(res.data.family, { title: '목표' });
+  assert.deepEqual(res.data.bonus, [{ id: 'b1' }]);
+  assert.deepEqual(res.data.removed, [{ id: 'i0', child_id: 'k1' }]);
+  assert.equal(res.data.settings.week_start_day, 0);
+  assert.ok(!('parent_pin' in res.data.settings), 'PIN은 가져오지 않는다');
+});
+
+test('형식이 어긋난 백업은 거부하고, 같은 기록이 겹치면 마지막 것만 남는다', () => {
+  const base = { app: 'study-check', version: 1, children: [{ id: 'k1', name: '첫째' }], items: [{ id: 'i1', child_id: 'k1', name: '책읽기' }] };
+  assert.equal(C.parseImportJSON(null).ok, false);
+  assert.equal(C.parseImportJSON({ ...base, app: 'other' }).ok, false);
+  assert.equal(C.parseImportJSON({ ...base, children: [{ id: 'k1' }] }).ok, false, '이름 없는 아이');
+  assert.equal(C.parseImportJSON({ ...base, children: [{ id: 'k1', name: 'a' }, { id: 'k1', name: 'b' }] }).ok, false, 'id 중복');
+  assert.equal(C.parseImportJSON({ ...base, items: [{ id: 'i1', child_id: '없음', name: 'x' }] }).ok, false, '없는 아이의 항목');
+  assert.equal(C.parseImportJSON({ ...base, daily_records: [{ ...RECORD, date: '2026-02-30' }] }).ok, false, '없는 날짜');
+  const dup = C.parseImportJSON({ ...base, daily_records: [RECORD, { ...RECORD, id: 'r2', progress_to: 9 }] });
+  assert.equal(dup.ok, true, dup.error);
+  assert.deepEqual(dup.data.records.map((r) => r.id), ['r2']);
+});
