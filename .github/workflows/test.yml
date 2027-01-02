@@ -25,3 +25,14 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: npm ci
       - run: npm test
+
+  docker:
+    # root로 만든 예전 데이터 폴더를 그대로 두고 올려도 앱이 비특권으로 켜져 저장되는지 본다
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: docker build -t study-chart .
+      - run: sh tests/docker-upgrade.sh study-chart
