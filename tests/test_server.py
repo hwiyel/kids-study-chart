@@ -2,6 +2,7 @@
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -200,13 +201,14 @@ def test_old_plain_pin_is_moved_to_a_hash(client, db_file):
 
 # ---------- Docker 비특권 실행 (#10) ----------
 
-def test_dockerfile_runs_as_a_fixed_non_root_user():
-    from pathlib import Path
-    dockerfile = Path(__file__).resolve().parent.parent.joinpath("Dockerfile").read_text(encoding="utf-8")
-    assert "groupadd -g 10001" in dockerfile
+def test_container_drops_root_before_starting_the_app():
+    # 실제 컨테이너 동작은 Docker가 있어야 볼 수 있어, 여기서는 전환 단계가 빠지지 않았는지만 지킨다
+    root = Path(__file__).resolve().parent.parent
+    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    entry = (root / "docker-entrypoint.sh").read_text(encoding="utf-8")
+    assert 'ENTRYPOINT ["sh", "/app/docker-entrypoint.sh"]' in dockerfile
     assert "useradd -u 10001" in dockerfile
-    assert "USER 10001:10001" in dockerfile
-    assert "chown 10001:10001 /data" in dockerfile
+    assert "exec setpriv --reuid=10001 --regid=10001 --clear-groups" in entry
 
 
 # ---------- 동시 수정 감지 (낙관적 잠금, #2) ----------
@@ -244,7 +246,8 @@ def test_base_version_zero_means_the_key_must_not_exist_yet(client):
     res = client.put("/api/state", json={"sc_rec_2026-03-17": [], "base_versions": {"sc_rec_2026-03-17": 0}})
     assert res.status_code == 409
     res = client.put("/api/state", json={"sc_rec_2026-03-18": [], "base_versions": {"sc_rec_2026-03-18": 0}})
-    assert res.status_code == 200 and res.get_json()["versions"] == {"sc_rec_2026-03-18": 1}
+    assert res.status_code == 200
+    assert res.get_json()["versions"] == {"sc_rec_2026-03-18": client.get("/api/state").get_json()["versions"]["sc_rec_2026-03-18"]}
 
 
 def test_matching_base_version_and_missing_base_both_save(client):
@@ -267,3 +270,30 @@ def test_old_database_without_version_column_is_migrated(client, db_file):
     got = client.get("/api/state").get_json()
     assert got["state"] == {"sc_items": [1]} and got["versions"] == {"sc_items": 1}
     assert save(client, {"sc_items": [2]})["versions"] == {"sc_items": 2}
+
+
+# ---------- 지웠다 다시 만든 키 (#2) ----------
+
+def test_recreated_key_never_reuses_an_old_version(client):
+    old = save(client, {"sc_items": [1]})["versions"]["sc_items"]
+    save(client, {"sc_items": None})
+    save(client, {"sc_items": [2]})
+    res = client.put("/api/state", json={"sc_items": [3], "base_versions": {"sc_items": old}})
+    assert res.status_code == 409
+    assert load(client) == {"sc_items": [2]}
+
+
+def test_versions_keep_growing_after_upgrading_an_old_database(client, db_file):
+    db_file.parent.mkdir()
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO kv VALUES ('sc_items', '[1]', '')")
+    conn.commit()
+    conn.close()
+    old = client.get("/api/state").get_json()["versions"]["sc_items"]
+    save(client, {"sc_items": None})
+    assert save(client, {"sc_items": [2]})["versions"]["sc_items"] > old
+
+
+def test_pin_works_on_a_server_that_has_no_database_yet(client):
+    assert verify(client, "0000")

@@ -134,6 +134,7 @@ def connect() -> sqlite3.Connection:
 
 
 PIN_HASH_KEY = "_server_pin_hash"
+VERSION_SEQ_KEY = "_server_version_seq"
 DEFAULT_PARENT_PIN = "0000"
 PIN_PBKDF2_ITERATIONS = 120_000
 PIN_PATTERN = re.compile(r"^\d{4}$")
@@ -182,16 +183,25 @@ def _read_pin_record(conn):
     return record if isinstance(record, dict) else None
 
 
-def _upsert_kv(conn, key: str, raw: str, ts: str) -> int:
-    """키를 upsert하고 새 버전을 돌려준다(처음 쓰면 1, 덮어쓸 때마다 +1)."""
-    row = conn.execute(
-        "INSERT INTO kv (key, value, updated_at, version) VALUES (?, ?, ?, 1) "
+def _upsert_kv(conn, key: str, raw: str, ts: str, version: int = 1) -> None:
+    conn.execute(
+        "INSERT INTO kv (key, value, updated_at, version) VALUES (?, ?, ?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
-        "updated_at = excluded.updated_at, version = kv.version + 1 "
-        "RETURNING version",
-        (key, raw, ts),
-    ).fetchone()
-    return int(row[0])
+        "updated_at = excluded.updated_at, version = excluded.version",
+        (key, raw, ts, version),
+    )
+
+
+def _next_version(conn, ts: str) -> int:
+    """이번 저장에 쓸 새 버전. DB 전체에서 계속 커지기만 한다(쓰기 트랜잭션 안에서 부른다).
+
+    키마다 1부터 세면 지웠다 다시 만든 키가 예전 번호를 또 받아, 낡은 기기의 저장이 충돌 없이 통과한다.
+    """
+    row = conn.execute("SELECT value FROM kv WHERE key = ?", (VERSION_SEQ_KEY,)).fetchone()
+    highest = conn.execute("SELECT MAX(version) FROM kv").fetchone()[0] or 0
+    version = max(int(row[0]) if row else 0, int(highest)) + 1
+    _upsert_kv(conn, VERSION_SEQ_KEY, str(version), ts)
+    return version
 
 
 def _strip_parent_pin(settings):
@@ -414,6 +424,7 @@ def put_state():
                     return jsonify({
                         "ok": False, "error": "conflict", "keys": conflicts, "versions": current,
                     }), 409
+                version = _next_version(conn, ts)
                 new_versions = {}
                 for key, value in items:
                     if value is None:
@@ -421,7 +432,8 @@ def put_state():
                         new_versions[key] = 0
                     else:
                         raw = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-                        new_versions[key] = _upsert_kv(conn, key, raw, ts)
+                        _upsert_kv(conn, key, raw, ts, version)
+                        new_versions[key] = version
                 conn.commit()
             except Exception:
                 conn.rollback()

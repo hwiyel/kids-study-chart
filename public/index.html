@@ -1419,10 +1419,9 @@ var StudyCheckCore = (function () {
     function saveRecordsForDate(date, list) {
       var key = K.rec + date;
       if (!list || !list.length) {
-        try { storage.removeItem(key); } catch (e) { /* ignore */ }
-      } else {
-        setJSON(key, list);
+        try { storage.removeItem(key); return true; } catch (e) { return false; }
       }
+      return setJSON(key, list);
     }
     function saveThemes(v) { return setJSON(K.themes, v); }
     function saveRewards(v) { return setJSON(K.rewards, v); }
@@ -1527,11 +1526,10 @@ var StudyCheckCore = (function () {
     }
     var err = checkNamed(parsed.children, '아이') || checkNamed(parsed.items, '항목');
     if (err) return fail(err);
+    /* 아이가 없는 항목은 화면 어디에도 나오지 않으므로, 백업 전체를 거부하지 않고 그 항목만 뺀다 */
     var childIds = {};
     parsed.children.forEach(function (c) { childIds[c.id] = true; });
-    for (var i = 0; i < parsed.items.length; i++) {
-      if (!childIds[parsed.items[i].child_id]) return fail('항목이 없는 아이를 가리키고 있어요.');
-    }
+    var items = parsed.items.filter(function (it) { return childIds[it.child_id] === true; });
     var recordsIn = parsed.daily_records === undefined ? [] : parsed.daily_records;
     if (!Array.isArray(recordsIn)) return fail('기록 목록 형식이 올바르지 않아요.');
     var recByKey = {}, records = [];
@@ -1569,7 +1567,7 @@ var StudyCheckCore = (function () {
     }
     var shop = parsed.reward_shop === undefined ? {} : parsed.reward_shop;
     if (!isPlainObject(shop)) return fail('보상 상점 형식이 올바르지 않아요.');
-    function shopArray(v, label) {
+    function shopArray(v) {
       if (v === undefined) return [];
       return Array.isArray(v) ? v : null;
     }
@@ -1583,7 +1581,7 @@ var StudyCheckCore = (function () {
       ok: true,
       data: {
         children: parsed.children,
-        items: parsed.items,
+        items: items,
         removed: removed,
         records: records,
         settings: settings,
@@ -2048,12 +2046,21 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (ka.length !== kb.length) return false;
     for (var i = 0; i < ka.length; i++) {
       if (ka[i] !== kb[i]) return false;
-      if (JSON.stringify(a[ka[i]]) !== JSON.stringify(b[kb[i]])) return false;
+      if (!deepEqualJSON(a[ka[i]], b[kb[i]])) return false;
     }
     return true;
   }
   function cloneJSON(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
-  function deepEqualJSON(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+  /* 서버 응답은 객체 키가 가나다순으로 정렬돼 오므로, 키 순서와 상관없이 같은 값인지 비교한다 */
+  function stableJSON(v) {
+    return JSON.stringify(v, function (_k, x) {
+      if (!isPlainObj(x)) return x;
+      var out = {};
+      Object.keys(x).sort().forEach(function (k) { out[k] = x[k]; });
+      return out;
+    });
+  }
+  function deepEqualJSON(a, b) { return stableJSON(a) === stableJSON(b); }
   function isPlainObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
   /* 서버에서 받은 상태를 병합 기준(base)과 버전으로 기억한다 */
   function rememberServerState(state, versions) {
@@ -2083,10 +2090,10 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
      양쪽 다 바꾼 같은 항목은 기록이면 updated_at이 늦은 쪽, 그 밖은 이 기기 쪽을 남긴다.
      한쪽이 지우고 다른 쪽이 고친 항목은 고친 쪽을 남긴다(데이터 보존 우선). */
   function entityKeyOf(key, x) {
-    if (!isPlainObj(x)) return JSON.stringify(x);
+    if (!isPlainObj(x)) return stableJSON(x);
     if (key.indexOf(store.keys.rec) === 0) return [x.date, x.child_id, x.item_id].join('|');
     if (x.id) return 'id:' + x.id;
-    return JSON.stringify(x);
+    return stableJSON(x);
   }
   function mergeValue(key, base, local, server) {
     if (deepEqualJSON(local, base)) return cloneJSON(server);
@@ -2164,13 +2171,14 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     clearSyncTimeout('flushTimer');
     sync.dirty = {};
     var payload = {};
-    var baseVersions = {};
+    var baseVersions = {}, forced = {};
     keys.forEach(function (k) {
       var raw = rawStorage.getItem(k);
       if (raw === null) payload[k] = null;
       else { try { payload[k] = JSON.parse(raw); } catch (e) { payload[k] = raw; } }
       /* force 키(백업 복원)는 검사 없이 덮어쓰고, 그 밖은 알고 있는 서버 버전을 실어 보낸다 */
-      if (!sync.force[k]) baseVersions[k] = sync.versions[k] || 0;
+      if (sync.force[k]) forced[k] = true;
+      else baseVersions[k] = sync.versions[k] || 0;
     });
     var body = Object.assign({}, payload, { base_versions: baseVersions });
     sync.pushing = true;
@@ -2182,8 +2190,8 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
       })
       .then(function (res) {
         if (res.status === 409) {
-          /* 다른 기기가 먼저 바꿨다 — 최신 상태를 받아 병합한 뒤 다시 보낸다 */
-          sync.pushing = false;
+          /* 다른 기기가 먼저 바꿨다 — 최신 상태를 받아 병합한 뒤 다시 보낸다.
+             병합이 끝날 때까지 pushing을 유지해, 그 사이 pull이 아직 못 보낸 변경을 덮지 않게 한다 */
           handleConflict(keys, attempt || 0);
           return;
         }
@@ -2198,7 +2206,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
         sync.warned = false;
         sync.lastError = '';
         keys.forEach(function (k) {
-          delete sync.force[k];
+          if (forced[k]) delete sync.force[k]; /* 보내는 사이에 복원한 키의 force는 다음 전송까지 남긴다 */
           if (payload[k] === null) delete sync.base[k];
           else sync.base[k] = cloneJSON(payload[k]);
           if (res.body && res.body.versions && typeof res.body.versions[k] === 'number') {
@@ -2238,6 +2246,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
      그 밖의 키는 서버 값으로 맞춘 뒤 다시 전송한다. */
   function handleConflict(keys, attempt) {
     if (attempt >= 3) {
+      sync.pushing = false;
       keys.forEach(function (k) { sync.dirty[k] = true; });
       toast('다른 기기와 동시에 바뀌어 저장이 늦어지고 있어요. 자동으로 다시 시도할게요.');
       scheduleRetry();
@@ -2284,9 +2293,11 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
           if (state.childId && !childById(state.childId)) state.childId = '';
           render(false);
         }
+        sync.pushing = false;
         flushDirty(false, attempt + 1);
       })
       .catch(function () {
+        sync.pushing = false;
         keys.forEach(function (k) { sync.dirty[k] = true; });
         scheduleRetry();
         refreshManageSync();
@@ -3555,15 +3566,16 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     return keys;
   }
   function persistAllRecords() {
-    var dates = {};
+    var dates = {}, ok = true;
     (db.records || []).forEach(function (r) { dates[r.date] = true; });
     recKeysInStorage().forEach(function (k) {
       var d = k.slice('sc_rec_'.length);
-      if (!dates[d]) store.saveRecordsForDate(d, []);
+      if (!dates[d]) ok = store.saveRecordsForDate(d, []) && ok;
     });
     Object.keys(dates).forEach(function (d) {
-      store.saveRecordsForDate(d, db.records.filter(function (r) { return r.date === d; }));
+      ok = store.saveRecordsForDate(d, db.records.filter(function (r) { return r.date === d; })) && ok;
     });
+    return ok;
   }
   function openChildModal(child) {
     var isNew = !child;
@@ -5411,6 +5423,9 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     if (!sync.server && db.settings && typeof db.settings.parent_pin === 'string') {
       settings = Object.assign({}, settings, { parent_pin: db.settings.parent_pin });
     }
+    /* 중간에 저장이 실패하면 반쪽짜리 데이터가 남지 않게 지금 저장값을 그대로 들고 있는다 */
+    var before = {}, dirtyBefore = Object.assign({}, sync.dirty);
+    scKeys().forEach(function (k) { before[k] = rawStorage.getItem(k); });
     db.children = data.children;
     db.items = data.items;
     db.removed = data.removed;
@@ -5418,7 +5433,7 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     db.settings = settings;
     db.dayOffs = data.dayOffs;
     db.themes = data.themes;
-    db.rewards = data.rewards;
+    db.rewards = data.rewards.length ? data.rewards : null;
     db.reqs = data.reqs;
     db.family = data.family;
     db.bonus = data.bonus;
@@ -5429,23 +5444,30 @@ if (typeof window !== 'undefined') window.StudyCheckRewards = StudyCheckRewards;
     ok = store.saveSettings(db.settings) && ok;
     ok = store.saveDayOffs(db.dayOffs) && ok;
     ok = store.saveThemes(db.themes) && ok;
-    ok = store.saveRewards(db.rewards) && ok;
+    /* 보상을 고친 적 없는 집은 []로 내보내진다. 저장하지 않고 비워 둬야 기본 보상이 보인다 */
+    if (db.rewards) ok = store.saveRewards(db.rewards) && ok;
+    else storage.removeItem(store.keys.rewards);
     ok = store.saveReqs(db.reqs) && ok;
-    ok = store.saveFamily(db.family) && ok;
+    if (db.family) ok = store.saveFamily(db.family) && ok;
+    else storage.removeItem(store.keys.family); /* null을 저장하면 서버에는 없는 키가 이 기기에만 남는다 */
     ok = store.saveBonus(db.bonus) && ok;
     try { storage.setItem(store.keys.seeded, '1'); } catch (e) { ok = false; }
-    persistAllRecords(); /* 옛 날짜 키 삭제까지 dirty로 표시돼 서버에도 반영된다 */
+    ok = persistAllRecords() && ok; /* 옛 날짜 키 삭제까지 dirty로 표시돼 서버에도 반영된다 */
+    if (!ok) {
+      scKeys().forEach(function (k) { rawStorage.removeItem(k); });
+      Object.keys(before).forEach(function (k) { try { rawStorage.setItem(k, before[k]); } catch (e) { /* ignore */ } });
+      sync.dirty = dirtyBefore;
+      db = loadDb();
+      sanitizeServerDbPin();
+      render(false);
+      /* 저장 공간 안내(setTimeout 0)에 덮이지 않게 그 뒤에 띄운다 */
+      setTimeout(function () { toast('저장 공간이 부족해 복원하지 못했어요. 원래 기록은 그대로예요.'); }, 0);
+      return;
+    }
     /* 복원은 의도적인 전체 교체라 동시 수정 병합으로 옛 데이터가 되살아나지 않게 force로 보낸다 */
     Object.keys(sync.dirty).forEach(function (k) { sync.force[k] = true; });
     sanitizeServerDbPin();
     if (state.childId && !childById(state.childId)) { state.childId = ''; writeSession('sc_child_id', ''); }
-    if (!ok) {
-      db = loadDb();
-      sanitizeServerDbPin();
-      render(false);
-      toast('일부 데이터를 저장하지 못했어요. 저장 공간을 확인해 주세요.');
-      return;
-    }
     render(false);
     toast('백업을 복원했어요 (기록 ' + data.records.length + '건)');
   }

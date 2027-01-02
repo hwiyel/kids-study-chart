@@ -130,7 +130,8 @@ test('형식이 어긋난 백업은 거부하고, 같은 기록이 겹치면 마
   assert.equal(C.parseImportJSON({ ...base, app: 'other' }).ok, false);
   assert.equal(C.parseImportJSON({ ...base, children: [{ id: 'k1' }] }).ok, false, '이름 없는 아이');
   assert.equal(C.parseImportJSON({ ...base, children: [{ id: 'k1', name: 'a' }, { id: 'k1', name: 'b' }] }).ok, false, 'id 중복');
-  assert.equal(C.parseImportJSON({ ...base, items: [{ id: 'i1', child_id: '없음', name: 'x' }] }).ok, false, '없는 아이의 항목');
+  const orphan = C.parseImportJSON({ ...base, items: [...base.items, { id: 'i2', child_id: '없음', name: 'x' }] });
+  assert.deepEqual(orphan.data.items.map((x) => x.id), ['i1'], '아이가 없는 항목은 화면에 나오지 않으니 빼고 가져온다');
   assert.equal(C.parseImportJSON({ ...base, daily_records: [{ ...RECORD, date: '2026-02-30' }] }).ok, false, '없는 날짜');
   const dup = C.parseImportJSON({ ...base, daily_records: [RECORD, { ...RECORD, id: 'r2', progress_to: 9 }] });
   assert.equal(dup.ok, true, dup.error);

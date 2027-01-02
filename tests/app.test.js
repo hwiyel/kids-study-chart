@@ -325,7 +325,7 @@ test('관리 탭에서 JSON 백업을 가져오면 서버까지 복원되고 옛
   const { server, open } = await withFamily(t);
   const app = await open();
   await app.toParent('manage');
-  const backup = {
+  await app.importBackup({
     app: 'study-check', version: 1,
     children: [{ id: 'k9', name: '막내', color: '#1B7F4B', sort_order: 0 }],
     items: [{ id: 'a9', child_id: 'k9', name: '그림책', type: 'repeat', required: true, weekdays: [], active: true, sort_order: 0 }],
@@ -334,13 +334,7 @@ test('관리 탭에서 JSON 백업을 가져오면 서버까지 복원되고 옛
     settings: { week_start_day: 0, parent_pin: '9999', reward_shop_enabled: true, family_goal_enabled: false },
     day_offs: { '2026-03-01': '여행' },
     reward_shop: { themes: { k9: 'cat' }, rewards: [], reward_requests: [], family_goal: null, bonus_points: [] }
-  };
-  const input = app.$(app.id('import-file'));
-  const file = new app.window.File([JSON.stringify(backup)], 'backup.json', { type: 'application/json' });
-  Object.defineProperty(input, 'files', { value: [file], configurable: true });
-  input.dispatchEvent(new app.window.Event('change'));
-  await until(() => app.$(app.id('confirm-ok')), '복원 확인 창');
-  app.click(app.id('confirm-ok'));
+  });
   await until(async () => (await server.state()).sc_children?.[0]?.id === 'k9', '서버에 복원');
   const state = await server.state();
   assert.deepEqual(Object.keys(state).filter((k) => k.startsWith('sc_rec_')), ['sc_rec_2026-03-17'], '옛 날짜 기록은 서버에서도 지워진다');
@@ -366,4 +360,137 @@ test('두 기기가 같은 날 동시에 체크해도 둘 다 남는다', async 
   await a.saved();
   assert.equal(a.stars().total, 401, '병합된 화면에서도 별이 쌓인다');
   assert.deepEqual((await open()).stars().total, 401);
+});
+
+/* fn이 돌려주는 약속이 풀릴 때까지 멈춰 세우는 문 */
+function gate() {
+  let open;
+  const wait = new Promise((r) => { open = r; });
+  return { wait, open };
+}
+const todayRecs = async (server) => (await server.state())['sc_rec_' + TODAY] || [];
+const doneIds = async (server) => (await todayRecs(server)).filter((r) => r.status === 'done').map((r) => r.item_id).sort();
+
+test('한 기기가 되돌린 칭찬 별은 다른 기기와 겹쳐 저장돼도 되살아나지 않는다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const a = await open();
+  await a.toParent('today');
+  a.click(a.id('praise-add-k1'));
+  await a.saved();
+  const mine = (await server.state()).sc_bonus_points[1].id;
+  const b = await open();
+  await b.toParent('today');
+  b.click(b.id('praise-add-k1'));
+  await b.saved();
+  a.click(a.id('praise-undo-k1')); // a는 b의 별을 아직 모른다
+  await a.saved();
+  const ids = (await server.state()).sc_bonus_points.map((x) => x.id);
+  assert.equal(ids.length, 2);
+  assert.ok(ids.includes('b1') && !ids.includes(mine), '되돌린 별은 없고 b가 준 별은 남는다');
+});
+
+test('그날 기록이 지워졌다 다시 생겨도 다른 기기의 체크를 덮지 않는다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const key = 'sc_rec_' + TODAY;
+  const rec = (id) => ({ id: 'r' + id, child_id: childId, item_id: id, date: TODAY, status: 'done', progress_to: null });
+  await server.put({ [key]: [rec('a')] });
+  const a = await open();
+  await server.put({ [key]: null });
+  await server.put({ [key]: [rec('opt')] });
+  a.check('p');
+  await until(async () => (await doneIds(server)).includes('p'), 'p 저장');
+  assert.deepEqual(await doneIds(server), ['opt', 'p']);
+});
+
+test('충돌을 합치는 사이에 새로고침이 끼어들어도 체크가 사라지지 않는다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const a = await open();
+  const b = await open();
+  b.check('a');
+  await b.saved();
+  const g = gate();
+  let conflicted = false, held = false;
+  a.net.after = (method, status) => { if (status === 409) conflicted = true; };
+  a.net.before = (method) => { if (method === 'GET' && conflicted && !held) { held = true; return g.wait; } };
+  a.check('p');
+  await until(() => held, '충돌 뒤 최신 상태 요청');
+  a.window.dispatchEvent(new a.window.Event('focus')); // 15초 주기 새로고침과 같은 경로
+  await new Promise((r) => setTimeout(r, 200));
+  g.open();
+  await until(async () => (await doneIds(server)).length === 2, '두 체크 모두 저장', 4000);
+  await a.saved();
+});
+
+const BACKUP = {
+  app: 'study-check', version: 1,
+  children: [{ id: 'k9', name: '막내', color: '#1B7F4B', sort_order: 0 }],
+  items: [{ id: 'a9', child_id: 'k9', name: '그림책', type: 'repeat', required: true, weekdays: [], active: true, sort_order: 0 }],
+  daily_records: [{ id: 'r9', child_id: 'k9', item_id: 'a9', date: '2026-03-17', status: 'done', progress_to: null }]
+};
+
+test('앞선 저장이 끝나기 전에 복원하고 다른 기기가 끼어들어도 옛 기록이 섞이지 않는다', async (t) => {
+  const { server, open } = await withFamily(t);
+  const a = await open();
+  await a.toParent('manage');
+  a.toChild();
+  const g = gate();
+  let held = false;
+  a.net.after = (method) => { if (method === 'PUT' && !held) { held = true; return g.wait; } };
+  a.check('a');
+  await until(() => held, '첫 저장');
+  const b = await open();
+  await a.toParent('manage');
+  await a.importBackup(BACKUP);
+  b.check('p');
+  await until(async () => (await doneIds(server)).length === 2, 'b 저장');
+  g.open();
+  await until(async () => (await server.state()).sc_children[0].id === 'k9', '서버에 복원');
+  await a.saved();
+  assert.deepEqual(Object.keys(await server.state()).filter((k) => k.startsWith('sc_rec_')), ['sc_rec_2026-03-17']);
+});
+
+for (const key of ['sc_rec_2026-03-17', 'sc_bonus_points']) {
+  test(`복원하다 ${key} 저장에 실패하면 원래 데이터로 돌아간다`, async (t) => {
+    const { server, open } = await withFamily(t);
+    const app = await open();
+    const before = app.stars();
+    const saved = await server.state();
+    await app.toParent('manage');
+    const proto = app.window.Storage.prototype;
+    const setItem = proto.setItem;
+    let failed = false;
+    proto.setItem = function (k, v) { if (k === key && !failed) { failed = true; throw new Error('QuotaExceededError'); } return setItem.call(this, k, v); };
+    await app.importBackup(BACKUP);
+    proto.setItem = setItem;
+    assert.ok(failed);
+    await until(() => /복원하지 못했어요/.test(app.text('#toast')), '실패 안내');
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(await server.state(), saved, '서버 데이터가 그대로다');
+    app.toChild();
+    assert.deepEqual(app.stars(), before);
+  });
+}
+
+test('앱이 내보낸 백업을 새 서버에 가져오면 별과 히스토리가 똑같다', async (t) => {
+  const { open } = await withFamily(t);
+  const app = await open();
+  const before = app.stars();
+  await app.toParent('manage');
+  let blob;
+  app.window.URL.createObjectURL = (x) => { blob = x; return 'blob:x'; };
+  app.window.URL.revokeObjectURL = () => {};
+  app.click(app.id('export-json'));
+  const backup = JSON.parse(await new Promise((r) => { const f = new app.window.FileReader(); f.onload = () => r(f.result); f.readAsText(blob); }));
+
+  const fresh = await startServer();
+  t.after(() => fresh.stop());
+  const other = await openForTest(t, { server: fresh, childId: 'c_first', now: NOW });
+  await other.saved();
+  await other.toParent('manage');
+  await other.importBackup(backup);
+  await other.saved();
+  assert.deepEqual((await openForTest(t, { server: fresh, childId, now: NOW })).stars(), before);
+  const state = await fresh.state();
+  assert.ok(!('sc_rewards' in state), '보상을 고친 적이 없는 집은 복원 뒤에도 기본 보상이 보인다(빈 상점이 되지 않는다)');
+  assert.ok(!('sc_family_goal' in state));
 });

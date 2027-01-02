@@ -70,7 +70,8 @@ async function openApp({ server = null, local = {}, childId, now }) {
   const errors = [];
   const vc = new VirtualConsole();
   vc.on('jsdomError', (e) => { if (!/Not implemented/.test(e.message)) errors.push(e.detail || e); });
-  const net = { down: false, failedPuts: 0 };
+  /* before/after: 요청을 보내기 직전·응답을 화면에 돌려주기 직전에 잠깐 붙잡아 기기끼리 겹치는 순간을 만든다 */
+  const net = { down: false, failedPuts: 0, before: null, after: null };
   const nowMs = Date.parse(now);
   const url = server ? server.url : 'http://localhost/';
   const html = server ? await (await fetch(url)).text() : HTML;
@@ -82,12 +83,16 @@ async function openApp({ server = null, local = {}, childId, now }) {
         constructor(...a) { if (a.length) super(...a); else super(nowMs); }
         static now() { return nowMs; }
       };
-      w.fetch = (u, o) => {
+      w.fetch = async (u, o) => {
         if (!server || net.down) {
           if (o && o.method === 'PUT') net.failedPuts++;
-          return Promise.reject(new TypeError('offline'));
+          throw new TypeError('offline');
         }
-        return fetch(new URL(u, url), o);
+        const method = (o && o.method) || 'GET';
+        if (net.before) await net.before(method);
+        const res = await fetch(new URL(u, url), o);
+        if (net.after) await net.after(method, res.status);
+        return res;
       };
       w.matchMedia = () => ({ matches: true, addEventListener() {}, addListener() {} });
       w.HTMLCanvasElement.prototype.getContext = () => null;
@@ -117,6 +122,15 @@ async function openApp({ server = null, local = {}, childId, now }) {
       const plain = (v) => { try { return JSON.parse(v); } catch { return v; } };
       const only = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => k.startsWith('sc_')).map(([k, v]) => [k, plain(v)]));
       await until(async () => isDeepStrictEqual(only(app.localState()), only(await server.state())), '서버 저장');
+    },
+    /* 관리 탭에서 백업 파일을 고르고 확인까지 누른다 */
+    async importBackup(backup) {
+      const input = el(id('import-file'));
+      const file = new w.File([JSON.stringify(backup)], 'backup.json', { type: 'application/json' });
+      Object.defineProperty(input, 'files', { value: [file], configurable: true });
+      input.dispatchEvent(new w.Event('change'));
+      await until(() => $(id('confirm-ok')), '복원 확인 창');
+      click(id('confirm-ok'));
     },
     async toParent(tab) {
       click(id('to-parent'));
