@@ -4,6 +4,7 @@
 set -eu
 image=$1
 dir=$(mktemp -d)
+chmod 755 "$dir"
 name=study-chart-upgrade-test
 trap 'docker logs "$name" 2>&1 | tail -20; docker rm -f "$name" >/dev/null 2>&1' EXIT
 
